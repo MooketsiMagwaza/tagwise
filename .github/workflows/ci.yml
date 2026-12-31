@@ -145,6 +145,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend
+      - name: Check rate limits and window expiry
+        run: REDIS_URL=redis://127.0.0.1:6379 cargo test -p tagwise-shared middleware::rate_limit -- --ignored
       - name: Concurrency, idempotency, conflicts, isolation, scan classification
         run: cargo test -p tagwise-register --test register_db -- --ignored --test-threads=1
 

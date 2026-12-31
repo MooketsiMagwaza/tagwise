@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use deadpool_redis::redis::AsyncCommands;
+use deadpool_redis::redis;
 
 use crate::database::redis::RedisPool;
 use crate::errors::{AppError, AppResult};
@@ -29,14 +29,16 @@ pub async fn check_and_increment(
     window_secs: u64,
 ) -> AppResult<bool> {
     let mut conn = redis.get().await?;
-    let count: i64 = conn.incr(key, 1).await?;
-    if count == 1 {
-        // Only set the expiry on the first hit in a window; a repeated EXPIRE
-        // on every call would let a steady trickle of requests keep pushing
-        // the window forward forever (never resetting).
-        let _: () = conn.expire(key, window_secs as i64).await?;
-    }
-    Ok(count as u32 <= limit)
+    // One atomic operation. Repair a missing expiry after an interrupted
+    // older client without ever extending a running window.
+    let count: i64 = redis::cmd("EVAL")
+        .arg("local n = redis.call('INCR', KEYS[1]); if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end; return n")
+        .arg(1)
+        .arg(key)
+        .arg(window_secs)
+        .query_async(&mut *conn)
+        .await?;
+    Ok(count <= i64::from(limit))
 }
 
 /// Per-IP rate limit applied to every request. Behind a trusted gateway
@@ -67,7 +69,12 @@ pub async fn rate_limit_mw(
         peer.ip().to_string()
     };
 
-    let redis_key = format!("ratelimit:ip:{client_key}");
+    // A busy shop must still be able to sign out on a shared terminal.
+    let redis_key = if request.uri().path() == "/v1/auth/logout" {
+        format!("ratelimit:logout:{client_key}")
+    } else {
+        format!("ratelimit:ip:{client_key}")
+    };
     match check_and_increment(
         &mw.redis,
         &redis_key,
@@ -132,5 +139,19 @@ mod tests {
         assert!(!check_and_increment(&redis, &key_a, 1, 60).await.unwrap());
         // key_b's budget is untouched by key_a's use.
         assert!(check_and_increment(&redis, &key_b, 1, 60).await.unwrap());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Redis"]
+    async fn repairs_missing_expiry_without_extending_the_window() {
+        use deadpool_redis::redis::AsyncCommands;
+        let redis = test_pool().await;
+        let key = format!("test:ratelimit:{}", uuid::Uuid::new_v4());
+        let mut conn = redis.get().await.unwrap();
+        let _: () = conn.set(&key, 2).await.unwrap();
+        assert!(check_and_increment(&redis, &key, 3, 60).await.unwrap());
+        assert!(!check_and_increment(&redis, &key, 3, 300).await.unwrap());
+        let ttl: i64 = conn.ttl(&key).await.unwrap();
+        assert!((1..=60).contains(&ttl));
     }
 }

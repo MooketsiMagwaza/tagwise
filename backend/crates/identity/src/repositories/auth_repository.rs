@@ -187,12 +187,15 @@ impl AuthRepository {
         Ok(session)
     }
 
-    pub async fn revoke_session(&self, id: Uuid) -> AppResult<()> {
-        sqlx::query("UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL")
-            .bind(id)
-            .execute(self.db.write())
-            .await?;
-        Ok(())
+    /// Only the caller that transitions a live session may rotate it.
+    pub async fn revoke_session(&self, id: Uuid) -> AppResult<bool> {
+        let result = sqlx::query(
+            "UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL",
+        )
+        .bind(id)
+        .execute(self.db.write())
+        .await?;
+        Ok(result.rows_affected() == 1)
     }
 
     /// `active`, `suspended` or `deleted`; `None` if there is no such account.
