@@ -1,7 +1,4 @@
-// The data-layer contract. Screens talk only to this interface. Today it is
-// implemented by LocalRepository (browser storage, sample data); the Rust API
-// will implement the same methods later, so screens do not change.
-
+// The sample workspace contract. The counter uses paged reads in counter.ts.
 import type {
   Activity,
   ActivityKind,

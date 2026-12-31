@@ -1,9 +1,6 @@
-// The data layer over HTTP, against the register service (TW-15).
-//
-// SCAFFOLD. The app does not use this unless it is built with VITE_API_URL,
-// and even then it cannot sign in yet: there is no sign-in screen, so no
-// token. What the register API offers today is implemented and unit-tested
-// against a fake server (http.test.ts); everything else rejects with
+// Partial adapter for the sample screens. The live counter uses the bounded
+// API client in counter.ts. This adapter is tested against a fake server.
+// Unsupported methods reject with
 // NotAvailableYet, naming the method, so a missing piece is obvious rather
 // than silently empty. Live updates are only this tab's own writes: the
 // service has no websocket or event stream yet.

@@ -108,3 +108,12 @@ kbd {
   transition: none !important;
   scroll-behavior: auto !important;
 }
+
+/* Touch screens include hybrid tills with a mouse attached. */
+@media (any-pointer: coarse) {
+  :root { --blur-glass: none; }
+  body :is(button, input:not([type='checkbox'], [type='radio']), select, a[aria-current]) {
+    min-height: var(--toggle-size);
+  }
+  body button[aria-label] { min-width: var(--toggle-size); }
+}

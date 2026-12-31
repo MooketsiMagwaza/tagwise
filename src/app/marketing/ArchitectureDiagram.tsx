@@ -57,7 +57,7 @@ function Wide() {
     <svg viewBox="0 0 1000 560" className={styles.wide} role="img" aria-labelledby="arch-wide-title arch-wide-desc">
       <title id="arch-wide-title">How Tagwise is put together</title>
       <desc id="arch-wide-desc">
-        The web app keeps its sample workspace in browser storage and does not call the services yet. Behind an nginx gateway sit five Rust services
+        The counter uses the gateway. Sample records stay in browser storage. Behind an nginx gateway sit five Rust services
         (identity, register, notifications, media, ops) and the docs site. The services use PostgreSQL, one database each, and a shared Redis. They send
         traces to an OpenTelemetry collector and Tempo; Prometheus reads their metrics; Grafana shows both.
       </desc>
@@ -69,7 +69,7 @@ function Wide() {
 
       <path d="M350 88 V148" className={styles.dashed} markerEnd={a} />
       <text x={362} y={124} className={styles.note}>
-        not called yet
+        stock counter
       </text>
 
       <Box x={20} y={150} w={660} h={60} kind="gateway" title="nginx gateway" sub={['one entry point: /api/v1/* to the services, /docs to the docs site']} />
@@ -117,7 +117,7 @@ function Tall() {
     <svg viewBox="0 0 360 742" className={styles.tall} role="img" aria-labelledby="arch-tall-title arch-tall-desc">
       <title id="arch-tall-title">How Tagwise is put together</title>
       <desc id="arch-tall-desc">
-        The web app keeps its sample workspace in browser storage and does not call the services yet. Behind an nginx gateway sit five Rust services and the
+        The counter uses the gateway. Sample records stay in browser storage. Behind an nginx gateway sit five Rust services and the
         docs site. The services use PostgreSQL, one database each, and Redis, and report to an observability stack of an OpenTelemetry collector, Tempo,
         Prometheus and Grafana.
       </desc>
@@ -129,7 +129,7 @@ function Tall() {
 
       <path d="M115 80 V126" className={styles.dashed} markerEnd={a} />
       <text x={125} y={108} className={styles.note}>
-        not called yet
+        stock counter
       </text>
       <Box x={20} y={128} w={320} h={56} kind="gateway" title="nginx gateway" sub={['/api/v1/* and /docs']} />
 
@@ -182,7 +182,7 @@ export function ArchitectureDiagram() {
           <span className={styles.keySolid} aria-hidden="true" /> in place in the code and the Compose files
         </span>
         <span className={styles.key}>
-          <span className={styles.keyDashed} aria-hidden="true" /> the app does not call the services yet
+          <span className={styles.keyDashed} aria-hidden="true" /> counter requests
         </span>
       </p>
     </div>

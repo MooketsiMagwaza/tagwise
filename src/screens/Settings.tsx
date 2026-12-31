@@ -67,7 +67,7 @@ function PeopleSection() {
       <Card>
         <CardHeader title="You are acting as" />
         <div className={styles.stack}>
-          <Text tone="secondary">The prototype has no sign-in. Pick a sample member to see the workspace through their role: a viewer cannot edit, an auditor can run counts but not change the register.</Text>
+          <Text tone="secondary">The sample workspace has no sign-in. Pick a sample member to see the workspace through their role: a viewer cannot edit, an auditor can run counts but not change the register.</Text>
           <SelectField
             label="Member"
             value={me?.id ?? ''}
@@ -172,7 +172,7 @@ function PeopleSection() {
               setDraft({ name: '', email: '', role: 'editor' });
             }}
           >
-            <Banner tone="info">No email is sent: the prototype has no server. The person is added to this browser's sample workspace only.</Banner>
+            <Banner tone="info">No email is sent: this is sample data. The person is added to this browser's sample workspace only.</Banner>
             <TextField label="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required autoFocus />
             <TextField label="Email" type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} required hint="Use a made-up address, for example someone@morula.example." />
             <SelectField label="Role" value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value as Role })} options={ROLES.filter((r) => r !== 'owner').map((r) => ({ value: r, label: `${ROLE_LABEL[r]}: ${ROLE_SUMMARY[r]}` }))} />

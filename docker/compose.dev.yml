@@ -503,7 +503,7 @@ services:
       context: ..
       dockerfile: docker/web/Dockerfile
       args:
-        VITE_API_URL: ${TW_DEV_PUBLIC_API_URL:-}
+        VITE_API_URL: ${TW_DEV_PUBLIC_API_URL:-/api}
     image: tagwise/web:dev
     container_name: tagwise-dev-web
     restart: unless-stopped

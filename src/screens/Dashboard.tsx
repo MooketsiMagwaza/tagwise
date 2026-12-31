@@ -97,7 +97,7 @@ export default function Dashboard() {
                   icon={<CalendarClock size={18} />}
                   tone="warning"
                   title={`${count(dueSoon.length, 'item')} due back in the next three days`}
-                  detail="Checked out to staff; a reminder is not sent in the prototype."
+                  detail="Checked out to staff; a reminder is not sent in the sample workspace."
                   href="/app/assets?view=v-out"
                 />
               )}
