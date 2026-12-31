@@ -29,6 +29,9 @@ import { ArchitectureDiagram } from '../app/marketing/ArchitectureDiagram';
 import { setLightUnlessChosen, useIsDark } from '../theme';
 import styles from './Landing.module.css';
 
+const connected = !!import.meta.env.VITE_API_URL;
+const start = connected ? '/counter' : '/app';
+const action = connected ? 'Open counter' : 'Open sample';
 const REPO = 'https://github.com/MooketsiMagwaza/tagwise';
 
 const SECTIONS = [
@@ -131,8 +134,8 @@ function TopBar() {
           ))}
         </nav>
         <div className={styles.topEnd}>
-          <Cta href="/app" size="sm">
-            Open the app
+          <Cta href={start} size="sm">
+            {action}
           </Cta>
           <button type="button" className={styles.menuButton} aria-expanded={open} aria-controls="site-menu" onClick={() => setOpen((o) => !o)}>
             {open ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
@@ -147,7 +150,7 @@ function TopBar() {
               {s.label}
             </a>
           ))}
-          <Cta href="/app">Open the app</Cta>
+          <Cta href={start}>{action}</Cta>
         </nav>
       )}
     </header>
@@ -197,8 +200,8 @@ function SectionNav() {
           ))}
         </nav>
         <span className={styles.secnavCta}>
-          <Cta href="/app" size="sm">
-            Open the app
+          <Cta href={start} size="sm">
+            {action}
           </Cta>
         </span>
       </div>
@@ -343,7 +346,7 @@ const FAQ: { id: string; q: string; a: ReactNode }[] = [
   {
     id: 'faq-account',
     q: 'Do I need an account to try it?',
-    a: 'No. The app opens into a sample workspace for an invented community trust. Choose a sample member to view the available roles.',
+    a: 'The stock counter uses a one-time email code. The sample workspace needs no account and uses invented records.',
   },
   {
     id: 'faq-data',
@@ -358,7 +361,7 @@ const FAQ: { id: string; q: string; a: ReactNode }[] = [
   {
     id: 'faq-together',
     q: 'Can several people work at once?',
-    a: 'Between tabs of the same browser, yes: edits, presence and stock-take scans appear live, and a stale edit is caught instead of overwriting. Across devices it needs the app connected to the services, which it is not yet.',
+    a: 'Between tabs of the same browser, yes: edits, presence and stock-take scans appear live, and a stale edit is caught instead of overwriting. The signed-in counter reads stock from the server when you search or refresh.',
   },
   {
     id: 'faq-devices',
@@ -386,7 +389,7 @@ const FOOTER: { title: string; links: { label: string; href: string }[] }[] = [
       { label: 'Import', href: '#import' },
       { label: 'Stock-takes', href: '#stock-takes' },
       { label: 'Sites', href: '#sites' },
-      { label: 'Open the app', href: '/app' },
+      { label: action, href: start },
     ],
   },
   {
@@ -468,12 +471,12 @@ export default function Landing() {
                 of passing a spreadsheet around.
               </p>
               <div className={styles.ctas}>
-                <Cta href="/app">Open the app</Cta>
-                <Cta href="#features" kind="secondary">
-                  See the features
-                </Cta>
+                <Cta href={start}>{action}</Cta>
+                <a href="/film/tagwise.mp4" className={`${styles.btn} ${styles.secondary}`}>
+                  Watch the counter · 41s
+                </a>
               </div>
-              <p className={styles.fine}>No sign-up. The sample workspace runs in your browser.</p>
+              <p className={styles.fine}>{connected ? <a href="/app">Explore the sample workspace without signing in</a> : 'The sample workspace runs in your browser. Use invented data only.'}</p>
             </div>
             <figure className={styles.heroShot}>
               <Window
@@ -568,7 +571,7 @@ export default function Landing() {
           </p>
           <ul className={styles.points}>
             <li>A repeat scan says it is already counted; an unknown code says it is not in the register</li>
-            <li>Live between tabs of one browser today; across devices once the app talks to the services</li>
+            <li>Live between tabs of one browser today; stock-takes are limited to the sample workspace</li>
           </ul>
           <More href="/app/counts/count-mochudi-t3">Open the sample stock-take</More>
         </FeatureRow>
@@ -622,8 +625,7 @@ export default function Landing() {
             <p className={styles.status}>
               <span className={styles.chip}>Sample workspace</span>
               <span>
-                The app runs on a sample workspace in your browser. The services are built and tested, and start together as a development stack in Docker;
-                the app does not call them yet.
+                The stock counter uses the identity and register services through the gateway. The sample workspace keeps its own records in your browser.
               </span>
             </p>
             <figure className={styles.diagram}>
@@ -686,11 +688,11 @@ export default function Landing() {
         <section className={`${styles.section} ${styles.closing}`} aria-labelledby="closing-title">
           <div className={`${styles.inner} ${styles.closingInner}`}>
             <h2 id="closing-title" className={styles.h2}>
-              See it with the sample workspace
+              Explore Tagwise
             </h2>
             <p className={styles.lead}>Try a scan, an import and a stock-take. Nothing to install and no account.</p>
             <div className={styles.ctas}>
-              <Cta href="/app">Open the app</Cta>
+              <Cta href={start}>{action}</Cta>
               <Cta href={REPO} kind="secondary">
                 Read the code on GitHub
               </Cta>

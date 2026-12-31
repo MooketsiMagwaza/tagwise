@@ -1,6 +1,6 @@
 # Contributing
 
-Tagwise is private and all rights are reserved; contributions are by
+Tagwise is public and all rights are reserved. Contributions are by
 invitation of the owner. This page is how work is done here.
 
 ## Before you start

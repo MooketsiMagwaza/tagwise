@@ -1,0 +1,101 @@
+# Stock counter only. Managed PostgreSQL and Redis, TLS proxy on this host.
+# Inject values from the deployment secret store. Never publish service ports.
+name: tagwise-prod
+x-labels: &labels
+  app.kubernetes.io/instance: tagwise-prod
+  app.kubernetes.io/part-of: tagwise
+  app.kubernetes.io/version: ${TW_REVISION:?set the release commit}
+  app.kubernetes.io/managed-by: compose
+  io.tagwise.environment: prod
+  io.tagwise.owner: tagwise
+  io.tagwise.data-classification: confidential
+  org.opencontainers.image.revision: ${TW_REVISION:?set the release commit}
+
+x-services: &common
+  TAGWISE_ENV: production
+  SERVER_PORT: "8080"
+  JWT_ACCESS_SECRET: ${TW_JWT_SECRET:?a private signing secret of at least 32 bytes}
+  INTERNAL_SERVICE_TOKEN: ${TW_INTERNAL_TOKEN:?set the internal token}
+  REDIS_URL: ${TW_REDIS_URL:?private Redis URL}
+  CORS_ALLOWED_ORIGINS: ${TW_ORIGIN:?public HTTPS origin}
+  OTP_DEV_ECHO_ENABLED: "false"
+  ENFORCE_HTTPS: "true"
+  TRUST_PROXY_HEADERS: "true"
+
+x-ready: &ready
+  test: ["CMD", "curl", "-fsS", "-H", "X-Forwarded-Proto: https", "http://127.0.0.1:8080/health/ready"]
+  interval: 10s
+  timeout: 5s
+  retries: 10
+
+x-identity: &identity
+  build:
+    context: ../backend
+    args: { SERVICE: identity }
+  image: tagwise/identity:${TW_REVISION:?set the release commit}
+  environment:
+    <<: *common
+    DATABASE_URL: ${TW_IDENTITY_DB:?identity PostgreSQL URL}
+    RESEND_API_KEY: ${TW_MAIL_KEY:?mail delivery key}
+    EMAIL_FROM_ADDRESS: ${TW_MAIL_FROM:?verified sender}
+
+x-register: &register
+  build:
+    context: ../backend
+    args: { SERVICE: register }
+  image: tagwise/register:${TW_REVISION:?set the release commit}
+  environment:
+    <<: *common
+    DATABASE_URL: ${TW_REGISTER_DB:?register PostgreSQL URL}
+    NOTIFICATIONS_SERVICE_URL: http://notifications:8080
+
+services:
+  identity-migrate:
+    <<: *identity
+    command: [migrate]
+    restart: "no"
+    labels: { <<: *labels, app.kubernetes.io/name: identity-migrate, app.kubernetes.io/component: migration, io.tagwise.service: identity-migrate }
+  register-migrate:
+    <<: *register
+    command: [migrate]
+    restart: "no"
+    labels: { <<: *labels, app.kubernetes.io/name: register-migrate, app.kubernetes.io/component: migration, io.tagwise.service: register-migrate }
+  identity:
+    <<: *identity
+    restart: unless-stopped
+    depends_on: { identity-migrate: { condition: service_completed_successfully } }
+    healthcheck: *ready
+    labels: { <<: *labels, app.kubernetes.io/name: identity, app.kubernetes.io/component: api, io.tagwise.service: identity }
+  register:
+    <<: *register
+    restart: unless-stopped
+    depends_on: { register-migrate: { condition: service_completed_successfully } }
+    healthcheck: *ready
+    labels: { <<: *labels, app.kubernetes.io/name: register, app.kubernetes.io/component: api, io.tagwise.service: register }
+  web:
+    build:
+      context: ..
+      dockerfile: docker/web/Dockerfile
+      args: { VITE_API_URL: /api }
+    image: tagwise/web:${TW_REVISION:?set the release commit}
+    restart: unless-stopped
+    labels: { <<: *labels, app.kubernetes.io/name: web, app.kubernetes.io/component: web, io.tagwise.service: web }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/counter"]
+      interval: 10s
+  gateway:
+    build:
+      context: ..
+      dockerfile: docker/nginx/Dockerfile
+      args: { GATEWAY_CONF: docker/nginx/counter.conf }
+    image: tagwise/gateway:${TW_REVISION:?set the release commit}
+    restart: unless-stopped
+    labels: { <<: *labels, app.kubernetes.io/name: gateway, app.kubernetes.io/component: gateway, io.tagwise.service: gateway }
+    depends_on:
+      identity: { condition: service_healthy }
+      register: { condition: service_healthy }
+      web: { condition: service_healthy }
+    ports: ["127.0.0.1:5291:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/gw-health"]
+      interval: 10s

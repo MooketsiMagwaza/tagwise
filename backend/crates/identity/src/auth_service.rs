@@ -303,7 +303,9 @@ impl AuthService {
 
         // Rotate: revoke the used session, issue a brand-new one. A reused
         // (already-revoked) refresh token can never mint another pair.
-        self.repo.revoke_session(session.id).await?;
+        if !self.repo.revoke_session(session.id).await? {
+            return Err(AppError::Unauthorized);
+        }
         self.issue_tokens(session.account_id, user_agent, ip).await
     }
 

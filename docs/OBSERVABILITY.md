@@ -1,11 +1,11 @@
 # Observability
 
-What the backend reports about itself, where it goes, and what is wired
-versus only configured. The observability stack has never been started. On
-9 October 2026 identity and register ran outside containers against the
-development PostgreSQL and Redis, which showed the request id, health and
-log lines below working; the rest is code and configuration that was
-compiled or rendered, not observed.
+The [CI monitoring check](https://github.com/MooketsiMagwaza/tagwise/actions/runs/53029607294/job/164202532827)
+started Prometheus, Grafana, Tempo and the OpenTelemetry collector on a
+disposable runner on 31 December 2026. It verified the Grafana dashboard
+and Tempo data source, a successful Prometheus self-scrape and both trace
+processes running. The CI check omits cAdvisor and does not prove that
+application spans arrive or that a production alert reaches an operator.
 
 ## In the services (code, compiled and unit-tested)
 
@@ -20,7 +20,7 @@ All five services get these from the shared crate
 | Traces | OpenTelemetry spans exported over OTLP when `OTEL_ENABLED=true`, to `OTEL_EXPORTER_OTLP_ENDPOINT` | Wired, **off by default** |
 | Health | `/health/live` (process only) and `/health/ready` (database and Redis) | Wired; used by the compose health checks |
 
-## The stack (`docker/observability`, configuration only)
+## The development stack (`docker/observability`)
 
 ```sh
 docker compose -f docker/compose.dev.yml up -d --build      # first: creates the network
@@ -43,8 +43,7 @@ from Prometheus and firing alerts from Grafana (`PROMETHEUS_URL`,
 
 ## Not wired yet
 
-- **Never run.** The observability stack has not started, so no
-  dashboard, scrape or trace has been seen.
+- **Live integration.** Verify the service targets, cAdvisor and an end-to-end trace on the deployment network. The development stack uses a different network from the counter profile.
 - **No alert rules.** Grafana has a dashboard but no provisioned alerts, so
   the ops console will say alerts are not set up.
 - **No log aggregation.** Logs go to each container's stdout; there is no
@@ -53,7 +52,9 @@ from Prometheus and firing alerts from Grafana (`PROMETHEUS_URL`,
 - **No trace dashboard.** Tempo is a datasource; there is no saved view
   that links a request ID to its trace.
 
-## Checks that do run
+## Automated checks
+
+- `docker/scripts/check-monitoring.sh` runs on a disposable GitHub runner and waits for Grafana health before checking provisioning.
 
 - `docker compose -f docker/observability/docker-compose.observability.yml config --quiet` exits 0 (CI renders it).
 - The services' metrics and health code compiles and the shared crate's unit tests pass (`cargo test --workspace`).

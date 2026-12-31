@@ -15,6 +15,9 @@ use crate::domain::{classify_scan, is_conflict, ScanResult};
 
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
 pub struct Workspace {
+    /// The current member, used to scope pending till operations.
+    pub account_id: Uuid,
+    pub role: String,
     pub id: Uuid,
     pub name: String,
     pub tag_prefix: String,
@@ -69,6 +72,16 @@ pub struct StockLine {
     pub batch: Option<String>,
     pub expires_on: Option<NaiveDate>,
     pub version: i32,
+}
+
+impl StockLine {
+    fn activity_label(&self) -> String {
+        let mut label = format!("{} {}", self.sku, self.name);
+        if let Some(batch) = self.batch.as_deref().filter(|b| !b.is_empty()) {
+            label.push_str(&format!(" · Batch {batch}"));
+        }
+        label
+    }
 }
 
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
@@ -136,6 +149,37 @@ pub enum EditOutcome<T> {
     Conflict(T),
 }
 
+#[derive(Debug, serde::Deserialize, ToSchema)]
+pub struct NewStock {
+    pub site_id: Uuid,
+    pub sku: String,
+    pub name: String,
+    pub unit: String,
+    pub barcode: Option<String>,
+    pub batch: Option<String>,
+    pub expires_on: Option<NaiveDate>,
+    pub reorder_at: i32,
+}
+
+#[derive(Debug, Default, Clone, Copy, serde::Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum StockFilter {
+    #[default]
+    All,
+    Low,
+    Expired,
+    Expiring,
+}
+
+#[derive(Default)]
+pub struct StockPage<'a> {
+    pub term: &'a str,
+    pub offset: u32,
+    pub filter: StockFilter,
+    pub today: Option<NaiveDate>,
+    pub line_id: Option<Uuid>,
+}
+
 #[derive(Clone)]
 pub struct RegisterRepository {
     db: DbPool,
@@ -154,18 +198,18 @@ impl RegisterRepository {
         )
         .bind(workspace_id)
         .bind(account_id)
-        .fetch_optional(self.db.read())
+        .fetch_optional(self.db.write())
         .await?
         .ok_or(AppError::NotFound("workspace"))
     }
 
     pub async fn my_workspaces(&self, account_id: Uuid) -> AppResult<Vec<Workspace>> {
         Ok(sqlx::query_as::<_, Workspace>(
-            "SELECT w.* FROM workspaces w JOIN memberships m ON m.workspace_id = w.id \
+            "SELECT w.*, m.account_id, m.role FROM workspaces w JOIN memberships m ON m.workspace_id = w.id \
              WHERE m.account_id = $1 ORDER BY w.name",
         )
         .bind(account_id)
-        .fetch_all(self.db.read())
+        .fetch_all(self.db.write())
         .await?)
     }
 
@@ -178,10 +222,11 @@ impl RegisterRepository {
     ) -> AppResult<Workspace> {
         let mut tx = self.db.write().begin().await?;
         let ws = sqlx::query_as::<_, Workspace>(
-            "INSERT INTO workspaces (name, tag_prefix) VALUES ($1, $2) RETURNING *",
+            "INSERT INTO workspaces (name, tag_prefix) VALUES ($1, $2) RETURNING *, $3::uuid AS account_id, 'owner'::text AS role",
         )
         .bind(name)
         .bind(tag_prefix)
+        .bind(owner)
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(
@@ -191,6 +236,8 @@ impl RegisterRepository {
         .bind(owner)
         .execute(&mut *tx)
         .await?;
+        sqlx::query("INSERT INTO sites (workspace_id, code, name, kind) VALUES ($1, 'MAIN', 'Main store', 'warehouse')")
+            .bind(ws.id).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(ws)
     }
@@ -201,7 +248,7 @@ impl RegisterRepository {
              WHERE workspace_id = $1 ORDER BY name",
         )
         .bind(workspace_id)
-        .fetch_all(self.db.read())
+        .fetch_all(self.db.write())
         .await?)
     }
 
@@ -299,11 +346,72 @@ impl RegisterRepository {
         .await?)
     }
 
-    /// Receives (positive) or issues (negative) stock, once per idempotency
-    /// key. The decrement is conditional (`quantity + delta >= 0`), the
-    /// pattern from the owner's earlier commerce service, so concurrent
-    /// issues can never take a line below zero. Returns the line after the
-    /// change, or after the earlier change if this key was already applied.
+    /// Search a single store. Exact codes sort first, including when scanning
+    /// a barcode shared by several batches. The counter never needs all rows.
+    pub async fn stock_page(
+        &self,
+        ws: Uuid,
+        site: Uuid,
+        page: StockPage<'_>,
+    ) -> AppResult<Vec<StockLine>> {
+        let filter = match page.filter {
+            StockFilter::All => "all",
+            StockFilter::Low => "low",
+            StockFilter::Expired => "expired",
+            StockFilter::Expiring => "expiring",
+        };
+        Ok(sqlx::query_as::<_, StockLine>(
+            "SELECT * FROM stock_lines WHERE workspace_id=$1 AND site_id=$2
+             AND ($7::uuid IS NULL OR id=$7)
+             AND ($3='' OR barcode=$3 OR strpos(lower(sku), lower($3))>0
+                  OR strpos(lower(name), lower($3))>0 OR strpos(lower(batch), lower($3))>0)
+             AND ($5='all' OR ($5='low' AND quantity<=reorder_at)
+                  OR ($5='expired' AND quantity>0 AND expires_on<$6::date)
+                  OR ($5='expiring' AND quantity>0 AND expires_on BETWEEN $6::date AND $6::date + 60))
+             ORDER BY (coalesce(barcode=$3,false) OR lower(sku)=lower($3)) DESC,
+                CASE WHEN $3<>'' THEN (quantity>0 AND (expires_on IS NULL OR expires_on>=$6::date)) END DESC,
+                CASE WHEN $3<>'' OR $5 IN ('expired','expiring') THEN expires_on END,
+                name, expires_on, id LIMIT 25 OFFSET $4",
+        )
+        .bind(ws)
+        .bind(site)
+        .bind(page.term)
+        .bind(i64::from(page.offset))
+        .bind(filter)
+        .bind(page.today.unwrap_or_else(|| Utc::now().date_naive()))
+        .bind(page.line_id)
+        .fetch_all(self.db.write())
+        .await?)
+    }
+
+    /// Open an empty line. All receipts, including the first, go through
+    /// adjust_stock so that every unit has a corresponding movement.
+    pub async fn create_stock(
+        &self,
+        ws: Uuid,
+        input: &NewStock,
+        actor: Uuid,
+    ) -> AppResult<StockLine> {
+        let mut tx = self.db.write().begin().await?;
+        let line = sqlx::query_as::<_, StockLine>(
+            "INSERT INTO stock_lines (workspace_id,site_id,sku,name,unit,barcode,batch,expires_on,reorder_at,updated_by)
+             SELECT $1, id, $3, $4, $5, $6, $7, $8, $9, $10 FROM sites WHERE workspace_id=$1 AND id=$2
+             ON CONFLICT (workspace_id,site_id,sku) DO NOTHING RETURNING *")
+            .bind(ws).bind(input.site_id).bind(input.sku.trim()).bind(input.name.trim())
+            .bind(input.unit.trim()).bind(&input.barcode).bind(&input.batch)
+            .bind(input.expires_on).bind(input.reorder_at).bind(actor)
+            .fetch_optional(&mut *tx).await?
+            .ok_or_else(|| AppError::Conflict("Check the site and use a unique SKU for each batch.".into()))?;
+        sqlx::query("INSERT INTO activity (workspace_id,actor_id,kind,target_type,target_id,target_label,summary)
+                     VALUES ($1,$2,'created','stock',$3,$4,'Added a stock line')")
+            .bind(ws).bind(actor).bind(line.id).bind(line.activity_label())
+            .execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(line)
+    }
+
+    /// Lock just the requested line before checking its movement key. A
+    /// simultaneous retry waits, then reads the committed receipt.
     pub async fn adjust_stock(
         &self,
         workspace_id: Uuid,
@@ -314,62 +422,45 @@ impl RegisterRepository {
         actor: Uuid,
     ) -> AppResult<StockLine> {
         let mut tx = self.db.write().begin().await?;
-        let replay: Option<i32> = sqlx::query_scalar(
-            "SELECT m.quantity_after FROM stock_movements m JOIN stock_lines s ON s.id = m.stock_line_id \
-             WHERE s.workspace_id = $1 AND m.stock_line_id = $2 AND m.idempotency_key = $3",
+        let mut line = sqlx::query_as::<_, StockLine>(
+            "SELECT * FROM stock_lines WHERE workspace_id=$1 AND id=$2 FOR UPDATE",
         )
         .bind(workspace_id)
         .bind(id)
-        .bind(idempotency_key)
         .fetch_optional(&mut *tx)
-        .await?;
-        if replay.is_none() {
-            let after: Option<i32> = sqlx::query_scalar(
-                "UPDATE stock_lines SET quantity = quantity + $3, updated_at = now(), \
-                        updated_by = $4, version = version + 1 \
-                 WHERE workspace_id = $1 AND id = $2 AND quantity + $3 >= 0 \
-                 RETURNING quantity",
-            )
-            .bind(workspace_id)
-            .bind(id)
-            .bind(delta)
-            .bind(actor)
-            .fetch_optional(&mut *tx)
-            .await?;
-            let Some(after) = after else {
-                // Either the line is not in this workspace, or there is not enough.
-                let exists: Option<i32> = sqlx::query_scalar(
-                    "SELECT quantity FROM stock_lines WHERE workspace_id = $1 AND id = $2",
-                )
-                .bind(workspace_id)
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
-                return Err(match exists {
-                    None => AppError::NotFound("stock line"),
-                    Some(on_hand) => AppError::Conflict(format!("only {on_hand} on hand")),
-                });
-            };
-            sqlx::query(
-                "INSERT INTO stock_movements (stock_line_id, delta, reason, actor_id, idempotency_key, quantity_after) \
-                 VALUES ($1, $2, $3, $4, $5, $6)",
-            )
-            .bind(id)
-            .bind(delta)
-            .bind(reason)
-            .bind(actor)
-            .bind(idempotency_key)
-            .bind(after)
-            .execute(&mut *tx)
-            .await?;
+        .await?
+        .ok_or(AppError::NotFound("stock line"))?;
+        let replay: Option<(i32,String,Uuid)> = sqlx::query_as(
+            "SELECT delta,reason,actor_id FROM stock_movements WHERE stock_line_id=$1 AND idempotency_key=$2")
+            .bind(id).bind(idempotency_key).fetch_optional(&mut *tx).await?;
+        if let Some((previous, note, by)) = replay {
+            if (previous, note.as_str(), by) != (delta, reason, actor) {
+                return Err(AppError::Conflict(
+                    "This key belongs to a different movement.".into(),
+                ));
+            }
+        } else {
+            let after = line
+                .quantity
+                .checked_add(delta)
+                .filter(|n| *n >= 0)
+                .ok_or_else(|| {
+                    AppError::Conflict(format!("Check the quantity. {} on hand.", line.quantity))
+                })?;
+            line = sqlx::query_as::<_,StockLine>(
+                "UPDATE stock_lines SET quantity=$3,updated_at=now(),updated_by=$4,version=version+1
+                 WHERE workspace_id=$1 AND id=$2 RETURNING *")
+                .bind(workspace_id).bind(id).bind(after).bind(actor).fetch_one(&mut *tx).await?;
+            sqlx::query("INSERT INTO stock_movements (stock_line_id,delta,reason,actor_id,idempotency_key,quantity_after)
+                         VALUES ($1,$2,$3,$4,$5,$6)")
+                .bind(id).bind(delta).bind(reason).bind(actor).bind(idempotency_key).bind(after)
+                .execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO activity (workspace_id,actor_id,kind,target_type,target_id,target_label,summary)
+                         VALUES ($1,$2,'stock_adjusted','stock',$3,$4,$5)")
+                .bind(workspace_id).bind(actor).bind(id).bind(line.activity_label())
+                .bind(format!("{delta:+} · {after} on hand · {reason}")).execute(&mut *tx).await?;
         }
         tx.commit().await?;
-        let line = self
-            .stock(workspace_id)
-            .await?
-            .into_iter()
-            .find(|l| l.id == id)
-            .ok_or(AppError::NotFound("stock line"))?;
         Ok(line)
     }
 
@@ -520,14 +611,23 @@ impl RegisterRepository {
         .await?)
     }
 
-    pub async fn activity(&self, workspace_id: Uuid, limit: i64) -> AppResult<Vec<ActivityEntry>> {
+    pub async fn activity(
+        &self,
+        workspace_id: Uuid,
+        site: Option<Uuid>,
+        limit: i64,
+    ) -> AppResult<Vec<ActivityEntry>> {
         Ok(sqlx::query_as::<_, ActivityEntry>(
             "SELECT id, at, actor_id, kind, target_type, target_id, target_label, summary, changes \
-             FROM activity WHERE workspace_id = $1 ORDER BY at DESC LIMIT $2",
+             FROM activity a WHERE workspace_id = $1 AND ($3::uuid IS NULL OR
+              (target_type='stock' AND EXISTS (SELECT 1 FROM stock_lines s
+               WHERE s.id=a.target_id AND s.workspace_id=$1 AND s.site_id=$3)))
+              ORDER BY at DESC, id DESC LIMIT $2",
         )
         .bind(workspace_id)
         .bind(limit)
-        .fetch_all(self.db.read())
+        .bind(site)
+        .fetch_all(self.db.write())
         .await?)
     }
 

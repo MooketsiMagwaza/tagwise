@@ -2,11 +2,11 @@
 
 Tagwise is a shared register for an organisation's assets and stock: QR
 labels, browser scanning, Excel and CSV import, stock-takes run together,
-and sites on a map. The app (React 18, TypeScript, Vite) runs on a seeded,
-invented sample workspace in the browser behind a data interface
-(`src/data/repository.ts`). The Rust services in `backend/` (identity,
-register, notifications, media, ops) are built, tested and run in Docker, but
-the app does not call them yet (TW-21). Owner: Mooketsi Vincent Magwaza. All
+and sites on a map. The React client has a local sample workspace at `/app` and a signed-in
+stock counter at `/counter`. Build with `VITE_API_URL=/api` for the counter.
+Read `docs/LAUNCH.md` for the acceptance checks and remaining work.
+
+Owner: Mooketsi Vincent Magwaza. All
 rights reserved; there is no licence file. Start with `docs/HANDOFF.md`.
 
 ## Commands

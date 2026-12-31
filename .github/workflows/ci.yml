@@ -24,6 +24,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
       - name: Name gate
         run: npm run check:names
       - name: Lint
@@ -73,6 +74,16 @@ jobs:
       - name: Compose guard (labels, routes, networks, volumes, health checks)
         run: node docker/scripts/validate-compose.mjs
 
+      - name: Check the counter gateway configuration
+        run: |
+          docker build -f docker/nginx/Dockerfile --build-arg GATEWAY_CONF=docker/nginx/counter.conf -t counter-gateway .
+          docker run --rm counter-gateway nginx -t
+      - name: Verify the monitoring stack on a disposable runner
+        run: bash docker/scripts/check-monitoring.sh
+      - name: Monitoring diagnostics
+        if: failure()
+        run: docker compose -f docker/observability/docker-compose.observability.yml ps -a
+
   docs-site:
     name: Docs site builds
     runs-on: ubuntu-latest
@@ -106,6 +117,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
       postgres:
         image: postgres:15-alpine
         env:
@@ -130,5 +145,39 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend
+      - name: Check rate limits and window expiry
+        run: REDIS_URL=redis://127.0.0.1:6379 cargo test -p tagwise-shared middleware::rate_limit -- --ignored
       - name: Concurrency, idempotency, conflicts, isolation, scan classification
         run: cargo test -p tagwise-register --test register_db -- --ignored --test-threads=1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Build the connected counter
+        working-directory: .
+        run: npm ci && VITE_API_URL=/api npm run build
+      - name: Test the counter with local services and headless Chrome
+        env:
+          REDIS_URL: redis://127.0.0.1:6379
+          OTP_DEV_ECHO_ENABLED: 'true'
+          SERVER_HOST: 127.0.0.1
+          EMAIL_FROM_ADDRESS: no-reply@example.test
+          RESEND_API_KEY: local-test
+          NOTIFICATIONS_SERVICE_URL: http://127.0.0.1:18283
+        run: |
+          cargo build --locked -p tagwise-identity -p tagwise-register
+          export JWT_ACCESS_SECRET=$(openssl rand -hex 48)
+          export INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 32)
+          psql "$TEST_DATABASE_URL" -c 'CREATE DATABASE tagwise_identity'
+          export DATABASE_URL="${TEST_DATABASE_URL%/*}/tagwise_identity"
+          target/debug/tagwise-identity migrate
+          SERVER_PORT=18281 target/debug/tagwise-identity >identity.log 2>&1 &
+          export DATABASE_URL="$TEST_DATABASE_URL"
+          SERVER_PORT=18282 target/debug/tagwise-register >register.log 2>&1 &
+          for port in 18281 18282; do
+            curl --fail --retry 8 --retry-connrefused "http://127.0.0.1:$port/health/ready"
+          done
+          cd ..
+          TW_IDENTITY_URL=http://127.0.0.1:18281 TW_REGISTER_URL=http://127.0.0.1:18282 node scripts/smoke-identity-register.mjs
+          CHROME_BIN=$(which google-chrome) npm run test:counter

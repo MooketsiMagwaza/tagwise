@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 
 const FORBIDDEN = /\b(stock\s?link|tsela|transitos|combis?)\b/i;
 const EXEMPT = new Set(['PROVENANCE.md', 'docs/WORK_ORDERS.md', 'scripts/name-gate.mjs']);
-const BINARY = /\.(png|jpe?g|webp|gif|ico|woff2?|xlsx|pdf)$/i;
+const BINARY = /\.(png|jpe?g|webp|gif|ico|woff2?|mp4|xlsx|pdf)$/i;
 
 const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' })
   .split('\n')

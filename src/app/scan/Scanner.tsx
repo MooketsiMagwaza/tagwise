@@ -47,14 +47,14 @@ async function zxingDecoder() {
     Z.BarcodeFormat.CODE_128,
     Z.BarcodeFormat.CODE_39,
     Z.BarcodeFormat.UPC_A,
+    Z.BarcodeFormat.UPC_E,
   ]);
-  hints.set(Z.DecodeHintType.TRY_HARDER, true);
   const reader = new Z.MultiFormatReader();
   reader.setHints(hints);
   return (canvas: HTMLCanvasElement): string | null => {
     try {
       const source = new Z.HTMLCanvasElementLuminanceSource(canvas);
-      return reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(source))).getText();
+      return reader.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(source))).getText();
     } catch {
       return null; // NotFoundException on most frames: nothing in view yet
     } finally {
@@ -94,7 +94,7 @@ export function Scanner({ onScan, hint, paused = false }: { onScan: (value: stri
         return;
       }
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 720 }, frameRate: { ideal: 15 } }, audio: false });
       } catch (e) {
         setCamera((e as DOMException)?.name === 'NotAllowedError' ? 'denied' : 'unavailable');
         return;
@@ -106,6 +106,7 @@ export function Scanner({ onScan, hint, paused = false }: { onScan: (value: stri
       const el = video.current;
       el.srcObject = stream;
       await el.play().catch(() => {});
+      if (stopped) return;
       track.current = stream.getVideoTracks()[0] ?? null;
       const caps = (track.current?.getCapabilities?.() ?? {}) as { torch?: boolean };
       setTorch({ available: !!caps.torch, on: false });
@@ -113,9 +114,11 @@ export function Scanner({ onScan, hint, paused = false }: { onScan: (value: stri
 
       const detector = await nativeDetector();
       const decode = detector ? null : await zxingDecoder();
+      if (stopped) return;
       setEngine(detector ? 'native' : 'zxing');
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+      let detecting = false;
       let last = 0;
       let lastValue = '';
       let lastAt = 0;
@@ -123,19 +126,27 @@ export function Scanner({ onScan, hint, paused = false }: { onScan: (value: stri
       const tick = async (now: number) => {
         if (stopped) return;
         frame = requestAnimationFrame(tick);
-        if (pausedRef.current || now - last < (detector ? 120 : 220) || el.readyState < 2 || !el.videoWidth) return;
+        if (document.hidden || detecting || pausedRef.current || now - last < (detector ? 120 : 220) || el.readyState < 2 || !el.videoWidth) return;
         last = now;
         let value: string | null = null;
         if (detector) {
           try {
+            detecting = true;
             value = (await detector.detect(el))[0]?.rawValue ?? null;
           } catch {
             value = null;
+          } finally {
+            detecting = false;
           }
         } else if (decode) {
-          const w = Math.min(el.videoWidth, 720);
-          canvas.width = w;
-          canvas.height = Math.round((el.videoHeight * w) / el.videoWidth);
+          // Bound the long edge in either orientation, including portrait cameras.
+          const scale = Math.min(1, 720 / Math.max(el.videoWidth, el.videoHeight));
+          const w = Math.max(1, Math.round(el.videoWidth * scale));
+          const h = Math.max(1, Math.round(el.videoHeight * scale));
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+          }
           ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
           value = decode(canvas);
         }
@@ -150,7 +161,10 @@ export function Scanner({ onScan, hint, paused = false }: { onScan: (value: stri
         }
       };
       frame = requestAnimationFrame(tick);
-    })();
+    })().catch(() => {
+      stream?.getTracks().forEach((t) => t.stop());
+      if (!stopped) setCamera('unavailable');
+    });
 
     return () => {
       stopped = true;

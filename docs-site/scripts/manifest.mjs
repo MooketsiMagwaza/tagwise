@@ -27,6 +27,7 @@ export const SECTIONS = [
     title: 'Operations',
     pages: [
       { src: 'docs/DEPLOY.md', slug: 'index', title: 'Deploying the web app' },
+      { src: 'docs/LAUNCH.md', slug: 'launch', title: 'Stock counter launch acceptance' },
       { src: 'docs/OBSERVABILITY.md', slug: 'observability', title: 'Observability' },
     ],
   },

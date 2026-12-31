@@ -47,6 +47,10 @@ const stamp = Date.now();
 const a = await signIn(`owner.${stamp}@example.test`);
 const b = await signIn(`outsider.${stamp}@example.test`);
 
+const rotate = () => call(ID, 'POST', '/v1/auth/refresh', { body: { refresh_token: b.refresh_token } });
+const rotations = await Promise.all([rotate(), rotate()]);
+check('only one simultaneous refresh rotates the session', rotations.map((r) => r.status).sort().join() === '200,401');
+
 const wrong = await call(ID, 'POST', '/v1/auth/otp/verify', { body: { channel: 'email', identifier: `owner.${stamp}@example.test`, code: '000000' } });
 check('a wrong code is refused', wrong.status >= 400 && wrong.status < 500, `status ${wrong.status}`);
 

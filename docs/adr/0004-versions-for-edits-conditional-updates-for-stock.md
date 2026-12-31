@@ -16,9 +16,12 @@ requests.
   on; if the asset has moved on, the edit is refused with 409 and the
   current asset, and the person chooses. The web app already behaves this
   way between tabs.
-- Stock changes are deltas applied with one conditional update
-  (`quantity + delta >= 0`), backed by a check constraint, not read, check,
-  then write.
+- Updated 31 December 2026. Lock the requested stock line in its workspace
+  before looking up the movement key. A simultaneous retry waits for the
+  original transaction, sees its movement and returns the current balance.
+  Checked arithmetic and the database constraint protect the balance.
+  The movement and activity entry commit in the same transaction.
+
 - Every stock adjustment carries an `Idempotency-Key`; a repeated key
   changes nothing a second time.
 

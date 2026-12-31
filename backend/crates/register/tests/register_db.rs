@@ -13,7 +13,9 @@
 use std::time::Duration;
 
 use tagwise_register::domain::ScanResult;
-use tagwise_register::repository::{AssetPatch, EditOutcome, RegisterRepository};
+use tagwise_register::repository::{
+    AssetPatch, EditOutcome, RegisterRepository, StockFilter, StockPage,
+};
 use tagwise_shared::config::DatabaseConfig;
 use tagwise_shared::database::{self, DbPool};
 use uuid::Uuid;
@@ -196,4 +198,217 @@ async fn count_scans_are_classified() {
             .unwrap(),
         ScanResult::Unknown
     );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: see the module docs"]
+async fn concurrent_replays_leave_one_receipt_and_one_audit_entry() {
+    let db = pool().await;
+    let repo = RegisterRepository::new(db.clone());
+    let (ws, owner, _, _, line) = fixture(&db, &repo).await;
+    let issue = || repo.adjust_stock(ws, line, -5, "Counter", "retry", owner);
+    let (a, b) = tokio::join!(issue(), issue());
+    assert_eq!(a.unwrap().quantity, 0);
+    assert_eq!(b.unwrap().quantity, 0);
+    assert!(repo
+        .adjust_stock(ws, line, 1, "Counter", "retry", owner)
+        .await
+        .is_err());
+    assert_eq!(repo.activity(ws, None, 10).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: see the module docs"]
+async fn counter_pages_are_scoped_and_exact_codes_sort_first() {
+    use tagwise_register::repository::NewStock;
+    let db = pool().await;
+    let repo = RegisterRepository::new(db.clone());
+    let (ws, owner, site, _, _) = fixture(&db, &repo).await;
+    let other = repo.create_workspace("Other", "OT", owner).await.unwrap();
+    let mut item = NewStock {
+        site_id: site,
+        name: "Paper".into(),
+        sku: String::new(),
+        unit: "pack".into(),
+        barcode: None,
+        batch: None,
+        expires_on: None,
+        reorder_at: 2,
+    };
+    for i in 0..30 {
+        item.sku = format!("PAPER-{i}");
+        repo.create_stock(ws, &item, owner).await.unwrap();
+    }
+    assert!(repo.create_stock(ws, &item, owner).await.is_err());
+    assert!(repo.create_stock(other.id, &item, owner).await.is_err());
+    assert!(repo
+        .stock_page(
+            other.id,
+            site,
+            StockPage {
+                term: "",
+                offset: 0,
+                ..Default::default()
+            }
+        )
+        .await
+        .unwrap()
+        .is_empty());
+    let page = repo
+        .stock_page(
+            ws,
+            site,
+            StockPage {
+                term: "paper",
+                offset: 0,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.len(), 25);
+    assert_eq!(
+        repo.stock_page(
+            ws,
+            site,
+            StockPage {
+                term: "paper",
+                offset: 25,
+                ..Default::default()
+            }
+        )
+        .await
+        .unwrap()
+        .len(),
+        6
+    );
+    let hits = repo
+        .stock_page(
+            ws,
+            site,
+            StockPage {
+                term: "paper-2",
+                offset: 0,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(hits[0].sku, "PAPER-2");
+    assert_eq!(hits.len(), 11);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: see the module docs"]
+async fn batch_filters_precede_paging_and_use_the_supplied_calendar_day() {
+    use chrono::NaiveDate;
+    let db = pool().await;
+    let repo = RegisterRepository::new(db.clone());
+    let (ws, owner, site, _, _) = fixture(&db, &repo).await;
+    let today = NaiveDate::from_ymd_opt(2028, 2, 29).unwrap();
+    sqlx::query("INSERT INTO stock_lines(workspace_id,site_id,sku,barcode,name,quantity,reorder_at,expires_on,updated_by)
+        SELECT $1,$2,'LOT-'||i,'12345678',CASE WHEN i=0 THEN 'Z' ELSE 'A' END,
+               CASE WHEN i=2 THEN 0 ELSE 5 END, CASE WHEN i=60 THEN 5 ELSE 1 END,
+               CASE WHEN i=3 THEN NULL ELSE $3::date+i END,$4
+        FROM generate_series(-1,61) i")
+        .bind(ws).bind(site).bind(today).bind(owner).execute(db.write()).await.unwrap();
+    let page = |filter, term, offset| {
+        repo.stock_page(
+            ws,
+            site,
+            StockPage {
+                filter,
+                term,
+                today: Some(today),
+                offset,
+                ..Default::default()
+            },
+        )
+    };
+    let scan = page(StockFilter::All, "12345678", 0).await.unwrap();
+    assert_eq!(scan.len(), 25);
+    assert_eq!(scan[0].sku, "LOT-0");
+    assert_eq!(scan[2].sku, "LOT-4");
+    let low = page(StockFilter::Low, "", 0).await.unwrap();
+    assert_eq!(low.len(), 2);
+    let expired = page(StockFilter::Expired, "", 0).await.unwrap();
+    assert_eq!(expired.len(), 1);
+    assert_eq!(expired[0].sku, "LOT--1");
+    let mut due = Vec::new();
+    for offset in [0, 25, 50] {
+        due.extend(page(StockFilter::Expiring, "", offset).await.unwrap());
+    }
+    assert_eq!(due.len(), 59);
+    assert_eq!(due[0].sku, "LOT-0");
+    assert_eq!(due.last().unwrap().sku, "LOT-60");
+    assert!(due.iter().all(|l| l.quantity > 0 && l.expires_on.is_some()));
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: see the module docs"]
+async fn a_pending_line_and_its_history_belong_to_one_site() {
+    let db = pool().await;
+    let repo = RegisterRepository::new(db.clone());
+    let (ws, owner, site, _, line) = fixture(&db, &repo).await;
+    let store = repo.my_workspaces(owner).await.unwrap().pop().unwrap();
+    assert_eq!(store.account_id, owner);
+    assert_eq!(store.role, "owner");
+    let other = repo
+        .sites(ws)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id != site)
+        .unwrap()
+        .id;
+    let find = |site| {
+        repo.stock_page(
+            ws,
+            site,
+            StockPage {
+                line_id: Some(line),
+                ..Default::default()
+            },
+        )
+    };
+    assert!(find(other).await.unwrap().is_empty());
+    repo.adjust_stock(ws, line, -5, "Issue", "k", owner)
+        .await
+        .unwrap();
+    assert_eq!(find(site).await.unwrap()[0].quantity, 0);
+    let actor = Uuid::new_v4();
+    repo.adjust_stock(ws, line, 2, "Delivery", "j", actor)
+        .await
+        .unwrap();
+    assert!(repo
+        .adjust_stock(ws, line, -5, "Issue", "k", actor)
+        .await
+        .is_err());
+    let latest = repo
+        .adjust_stock(ws, line, -5, "Issue", "k", owner)
+        .await
+        .unwrap();
+    assert_eq!(latest.quantity, 2);
+    let item = tagwise_register::repository::NewStock {
+        site_id: other,
+        name: "A4 paper".into(),
+        sku: "PAP-A4".into(),
+        unit: "pack".into(),
+        barcode: None,
+        batch: Some("B123".into()),
+        expires_on: None,
+        reorder_at: 0,
+    };
+    repo.create_stock(ws, &item, owner).await.unwrap();
+    let history = repo.activity(ws, Some(site), 1).await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].actor_id, actor);
+    assert_eq!(repo.activity(ws, Some(site), 25).await.unwrap().len(), 2);
+    let other_history = repo.activity(ws, Some(other), 25).await.unwrap();
+    assert_eq!(other_history.len(), 1);
+    assert!(other_history[0]
+        .target_label
+        .as_ref()
+        .unwrap()
+        .contains("B123"));
 }

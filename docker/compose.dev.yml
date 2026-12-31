@@ -76,7 +76,7 @@ services:
     networks:
       - data
     ports:
-      - "${TW_DEV_POSTGRES_PORT:-5453}:5432"
+      - "127.0.0.1:${TW_DEV_POSTGRES_PORT:-5453}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U tagwise"]
       interval: 5s
@@ -99,7 +99,7 @@ services:
     networks:
       - data
     ports:
-      - "${TW_DEV_REDIS_PORT:-6391}:6379"
+      - "127.0.0.1:${TW_DEV_REDIS_PORT:-6391}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -490,7 +490,7 @@ services:
     networks:
       - app
     ports:
-      - "${TW_DEV_DOCS_PORT:-3021}:3010"
+      - "127.0.0.1:${TW_DEV_DOCS_PORT:-3021}:3010"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3010/docs >/dev/null || exit 1"]
       interval: 10s
@@ -503,7 +503,7 @@ services:
       context: ..
       dockerfile: docker/web/Dockerfile
       args:
-        VITE_API_URL: ${TW_DEV_PUBLIC_API_URL:-}
+        VITE_API_URL: ${TW_DEV_PUBLIC_API_URL:-/api}
     image: tagwise/web:dev
     container_name: tagwise-dev-web
     restart: unless-stopped
@@ -559,7 +559,7 @@ services:
       - edge
       - app
     ports:
-      - "${TW_DEV_GATEWAY_PORT:-5290}:80"
+      - "127.0.0.1:${TW_DEV_GATEWAY_PORT:-5290}:80"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/gw-health"]
       interval: 10s

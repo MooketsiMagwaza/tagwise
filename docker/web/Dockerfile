@@ -7,7 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
 # Empty: the app uses its in-browser sample data (LocalRepository).
-# Set it (for example /api) to use HttpRepository against the services.
+# Set /api to enable the signed-in counter through the gateway.
 ARG VITE_API_URL=
 ENV VITE_API_URL=${VITE_API_URL}
 RUN npm run build

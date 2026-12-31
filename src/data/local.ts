@@ -452,7 +452,7 @@ export class LocalRepository implements Repository {
       const initials = input.name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2).toUpperCase();
       const person: Person = { id: uid('p'), name: input.name.trim(), email: input.email.trim(), role: input.role, team: input.team || 'Invited', initials, hue: '#1d5bb8' };
       db.people.push(person);
-      this.log(db, { actorId, kind: 'member_changed', targetType: 'member', targetId: person.id, targetLabel: person.name, summary: `Invited as ${input.role} (no email is sent in the prototype)` });
+      this.log(db, { actorId, kind: 'member_changed', targetType: 'member', targetId: person.id, targetLabel: person.name, summary: `Invited as ${input.role} (no email is sent in the sample workspace)` });
       return person;
     });
   }

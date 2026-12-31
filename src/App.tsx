@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, type ComponentType, type LazyExoticComponent } from 'react';
 import { matchPath, navigate, useLocation } from './lib/router';
 import { ToastProvider } from './lib/toast';
-import { Shell } from './app/Shell';
+
 import { SkeletonLines } from './ui';
 
 type ScreenProps = { params: Record<string, string> };
@@ -9,6 +9,8 @@ type Screen = LazyExoticComponent<ComponentType<ScreenProps>>;
 
 const screen = (load: () => Promise<{ default: ComponentType<ScreenProps> }>): Screen => lazy(load);
 
+const Shell = lazy(() => import('./app/Shell').then(({ Shell }) => ({ default: Shell })));
+const Counter = lazy(() => import('./app/counter/Counter'));
 const Landing = lazy(() => import('./screens/Landing'));
 const Dashboard = screen(() => import('./screens/Dashboard'));
 const Soon = screen(() => import('./screens/Soon'));
@@ -56,6 +58,14 @@ function Redirect({ to }: { to: string }) {
 export function App() {
   const { path } = useLocation();
 
+  if (path === '/counter') {
+    return (
+      <Suspense fallback={<SkeletonLines rows={4} />}>
+        <Counter />
+      </Suspense>
+    );
+  }
+
   if (path === '/') {
     return (
       <Suspense fallback={null}>
@@ -74,12 +84,14 @@ export function App() {
   const Component = route?.component ?? Soon;
 
   return (
-    <ToastProvider>
-      <Shell title={route?.title ?? 'Tagwise'}>
-        <Suspense fallback={<SkeletonLines rows={6} />}>
-          <Component params={route?.params ?? {}} />
-        </Suspense>
-      </Shell>
-    </ToastProvider>
+    <Suspense fallback={<SkeletonLines rows={6} />}>
+      <ToastProvider>
+        <Shell title={route?.title ?? 'Tagwise'}>
+          <Suspense fallback={<SkeletonLines rows={6} />}>
+            <Component params={route?.params ?? {}} />
+          </Suspense>
+        </Shell>
+      </ToastProvider>
+    </Suspense>
   );
 }

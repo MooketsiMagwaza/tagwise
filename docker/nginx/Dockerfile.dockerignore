@@ -3,3 +3,4 @@
 *
 !docker/nginx/gateway.conf
 !docker/nginx/gateway.dev.conf
+!docker/nginx/counter.conf

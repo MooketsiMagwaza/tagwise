@@ -1,6 +1,6 @@
 # Tagwise: hand-off
 
-Written on 26 October 2026 so that someone who has never seen the repository can carry on. Where this
+Updated on 31 December 2026 so that someone who has never seen the repository can carry on. Where this
 file and the code disagree, the code is right: fix this file. The owner is Mooketsi Vincent Magwaza
 (GitHub `MooketsiMagwaza`). The cross-project hand-off (all repositories, accounts, decisions waiting on
 the owner) is `HANDOFF.md` in the private `portfolio-work-orders` repository.
@@ -16,16 +16,16 @@ rights reserved, no licence file.
 
 | Part | State |
 | --- | --- |
-| Web app (`src/`, React 18, TypeScript, Vite) | Works in a browser on a **seeded, invented sample workspace** ("Morula Community Trust"). Data lives in the browser behind `src/data/repository.ts`. Look: flat Apple-style UI, no gradients, a floating theme button. |
+| Web app | `/counter` is a connected stock counter. `/app` is the local sample. See [launch checks](LAUNCH.md). |
 | Public page at `/` | A product page (hero with a real screenshot, tiles, feature rows, architecture diagram, FAQ). No customers, testimonials, numbers or prices, on purpose. |
 | Backend (`backend/`, Rust workspace) | Five services (identity, register, notifications, media, ops) plus a shared crate, a database and migrations each. Built, linted and unit-tested in CI; the register's database tests (stock never below zero, idempotent retries, workspace isolation) run in CI on PostgreSQL. |
 | Gateway and stack (`docker/`) | `docker/compose.dev.yml`: Postgres 15, Redis 7, migration jobs, the five services, the docs site, the web container, an nginx gateway. Ran healthy on 25 and 26 October 2026. |
-| Observability | OpenTelemetry, Prometheus, Grafana, Tempo (`docker/observability/`, `docs/OBSERVABILITY.md`). The observability compose file has **not** been run. |
-| Docs site (`docs-site/`, Fumadocs) | Builds in CI (27 pages). OpenAPI reference generated from the services. |
-| **App to services connection** | **Not built (TW-21).** The app does not call the services. `HttpRepository` is a scaffold. There is no sign-in screen yet. |
+| Monitoring | See [monitoring checks](OBSERVABILITY.md). |
+| Docs site (`docs-site/`, Fumadocs) | Builds in CI. OpenAPI reference generated from the services. |
+| Connected screens | Email sign-in, stores, inventory, stock movements and activity. Other screens use sample data. |
 | Deployment | **Not deployed.** `vercel.json` exists; importing the repository into Vercel needs the owner's login. |
 | Camera scanning, label printing | Never tried on real phones or on paper. |
-| Accessibility | No screen-reader or automated audit (TW-18). |
+| Accessibility | Three automated counter states passed. Manual screen-reader review is open. |
 
 ## Run it
 
@@ -33,7 +33,7 @@ rights reserved, no licence file.
 npm ci
 npm run dev                  # http://localhost:5280
 npm run lint && npm run typecheck && npm test && npm run build && npm run check:names
-cd backend && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+(cd backend && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace)
 docker compose -f docker/compose.dev.yml up -d --build      # gateway on localhost:5290, docs on localhost:3021
 docker compose -f docker/compose.dev.yml down               # stop it (add -v to delete its databases)
 ```
@@ -68,14 +68,9 @@ them. The portfolio and the profile README use copies: see the cross-project han
 
 ## What to do next
 
-1. Connect the app to the services behind `HttpRepository`, add sign-in (TW-21), keep the sample
-   workspace as the demo.
-2. Deploy (Vercel) and add the live link to the README, the portfolio and the profile.
-3. Try scanning and printed labels on real phones and paper; run an accessibility audit (TW-18).
-4. Run the observability compose file and record the evidence (TW-22).
-5. Get the shared platform code (copied from the owner's other products, see `PROVENANCE.md`; 59 % of
-   hand-written lines were kept) reviewed by someone independent, now that it is public.
-6. Triage Dependabot.
+Follow the release gates in [LAUNCH.md](LAUNCH.md) and the operational
+steps in [DEPLOY.md](DEPLOY.md). Keep sample screens visibly separate.
+Track the remaining service integration under TW-15.
 
 ## Rules for working here
 

@@ -155,11 +155,13 @@ pub async fn logout(
         .auth
         .logout(refresh_token.as_deref(), jti, remaining_ttl)
         .await?;
-    Ok(jar.remove(Cookie::from(SESSION_COOKIE)).remove(
-        Cookie::build(REFRESH_COOKIE)
-            .path(REFRESH_COOKIE_PATH)
-            .build(),
-    ))
+    Ok(jar
+        .remove(Cookie::build(SESSION_COOKIE).path("/").build())
+        .remove(
+            Cookie::build(REFRESH_COOKIE)
+                .path(REFRESH_COOKIE_PATH)
+                .build(),
+        ))
 }
 
 pub(crate) fn session_cookie(access_token: &str, state: &AppState) -> Cookie<'static> {
