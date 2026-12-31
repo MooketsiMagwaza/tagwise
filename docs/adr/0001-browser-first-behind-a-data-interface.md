@@ -24,3 +24,9 @@ API (`HttpRepository`) replaces it without changing the screens.
 - Roles are enforced only in the interface until then.
 - The interface has to stay narrow enough that both implementations can
   honour it, including the version conflict on edits.
+
+## December 2026 update
+
+The signed-in stock counter has a separate bounded client. Its queries
+return one page at a time. The complete browser repository remains the
+sample workspace contract. Real counter data never falls back to the sample.

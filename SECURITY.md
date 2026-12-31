@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-The repository is private. If you have access and find a security problem,
+The repository is public. If you find a security problem,
 do not open an issue or a pull request about it. Report it to the owner,
 Mooketsi Vincent Magwaza, directly through GitHub, with what you found and
 how to reproduce it. You will get an answer, and the fix will be credited if
@@ -12,8 +12,8 @@ you want it to be.
 
 | Part | State | What that means |
 | --- | --- | --- |
-| Web app (deployed) | Browser only | No server, no accounts, no real data. Everything lives in the visitor's own browser storage and is never sent anywhere. Roles are enforced in the interface only, which is no protection; it does not need to be while each browser holds only its own sample data |
-| Backend (`backend/`) | Tested in CI, never deployed | The protections below are in the code. Unit tests cover them, and the register's data rules are tested against PostgreSQL; none has been exercised against a running system or tested by anyone else |
+| Browser | Two modes | The counter uses same-origin cookies. The sample workspace has no account boundary and accepts invented data only. |
+| Backend | Tested locally and in CI | Identity and register run against disposable data in tests. Live deployment and independent review remain open. |
 
 ## Protections in the backend code
 
@@ -54,21 +54,18 @@ Every service (`backend/crates/shared`):
   string-built SQL.
 
 Data integrity (register): stock cannot go below zero (a check constraint
-and a conditional update), adjustments are idempotent, and asset edits are
+and a row lock inside each movement transaction), adjustments are idempotent, and asset edits are
 version-checked so one person cannot silently overwrite another.
 
 ## Secrets
 
 - No secret is committed. `.env` files are ignored by git; the compose file
   uses development-only values that are named as such.
-- Staging and production would take secrets from files mounted at run time;
-  those compose files do not exist yet.
+- Supply production values from an external secret store at deploy time.
+  Limit access to the container runtime and never share rendered configuration.
 
 ## Known gaps
 
-- The backend has never run as a whole, and has had no penetration test or
-  outside review.
-- No staging or production configuration exists, so TLS, secret rotation and
-  backups are not set up.
-- Dependency updates are proposed by Dependabot; there is no automated
-  vulnerability audit in CI yet.
+Independent review, production TLS, secret rotation, monitored backups and
+a restore drill are still required before live use. The web CI job checks
+production npm dependencies and Dependabot proposes updates.

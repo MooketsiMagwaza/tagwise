@@ -1,16 +1,14 @@
 # Architecture
 
-Tagwise has two halves that are not connected yet:
+The stock counter and sample workspace have separate data paths.
+`/counter` calls identity and register through a same-origin gateway.
+The browser sends HttpOnly cookies. The gateway rewrites the refresh
+cookie path to `/api/v1/auth`. No bearer credentials go into web storage.
+`/app` always uses the local sample repository. A failed counter connection
+cannot redirect a stock write to the sample.
 
-1. **The web app** (`src/`): a React single-page app that works today, on its
-   own, with sample data kept in the browser. This is what is deployed.
-2. **The backend** (`backend/`, `docker/`): five Rust services behind an
-   nginx gateway, with PostgreSQL, Redis and an observability stack. It
-   compiles, its unit tests pass, and the register service's database
-   tests pass against PostgreSQL in CI; it has not been run as a whole.
-
-Joining them is TW-15: the app gets a second implementation of its data
-interface that calls the API instead of the browser's storage.
+The development stack includes all five services. The production counter
+profile exposes only the required identity and register routes.
 
 ```
 browser --> nginx gateway (localhost:5290 in development)
@@ -31,8 +29,8 @@ identity, register, notifications, media, ops
 
 | Part | Where | Notes |
 | --- | --- | --- |
-| Screens | `src/screens`, `src/app` | Read data only through the repository interface |
-| Data interface | `src/data/repository.ts` | The one seam between screens and storage |
+| Screens | `src/screens`, `src/app` | Counter API client or sample repository |
+| Data interface | `src/data/repository.ts` | Sample workspace contract |
 | Browser storage | `src/data/local.ts` (`LocalRepository`) | localStorage, seeded with a fictional organisation |
 | Live updates | `src/data/live.ts` | BroadcastChannel between tabs of one browser |
 | Roles | `src/data/permissions.ts` | Owner, admin, editor, auditor, viewer; the register service uses the same table |
@@ -70,7 +68,7 @@ pending. All of them share `backend/crates/shared`.
 - A workspace's data is visible only to its members. Another workspace's id
   returns 404, not 403, so ids cannot be probed.
 - Roles are checked on the server with the same table as the web app.
-- Stock never goes below zero: a check constraint and a conditional update,
+- Stock never goes below zero: a check constraint and a row lock inside the movement transaction,
   so two people issuing the last item at once cannot both succeed.
 - Adjustments carry an `Idempotency-Key`; a retried request applies once.
 - Asset edits carry the version they were based on; a stale edit gets 409
@@ -82,13 +80,13 @@ These exist as code or configuration but do nothing yet:
 
 | Piece | What is missing |
 | --- | --- |
-| The web app calling the API | `HttpRepository` (TW-15); the app still uses browser storage |
+| Full register UI | Asset, import, map and stock-take screens still use the sample repository (TW-15) |
 | Register's outbox (`domain_outbox` table) | Nothing writes to it and no publisher runs |
 | Register's notifications client | Held in the service's state, never called |
 | Realtime between devices | No websocket or server-sent events; the app's live updates are between tabs only |
 | Email and SMS sending | Identity's Resend and Africa's Talking clients need keys; never run |
 | Push notifications | FCM client needs credentials; never run |
-| Staging and production compose files | Only the development stack exists |
+| Staging and deployment | The counter profile needs separate infrastructure and verified backups |
 | Alerting | Grafana has a dashboard but no alert rules |
 
 ## Running it
@@ -96,7 +94,7 @@ These exist as code or configuration but do nothing yet:
 - Web app: `npm ci && npm run dev` (see README.md).
 - Backend checks: see `docs/BACKEND.md`.
 - Whole stack: `docker compose -f docker/compose.dev.yml up -d --build`
-  (not yet tried; see TW-21 in the work-order register).
+  (see TW-21 in the work-order register).
 - Identity and register together: `scripts/smoke-identity-register.mjs`
   (passed 14 of 14 on 9 October 2026, services run outside containers; see
   `docs/BACKEND.md`).

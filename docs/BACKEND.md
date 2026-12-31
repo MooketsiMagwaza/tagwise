@@ -1,9 +1,8 @@
 # Backend
 
 A Rust workspace in `backend/`: five services and a shared crate, each
-service with its own PostgreSQL database and migrations. The web app does
-not call it yet (it uses its in-browser sample data); the services are the
-foundation the app moves onto (TW-15).
+service with its own PostgreSQL database and migrations. The stock counter calls identity and register. The other screens use
+browser sample data (TW-15).
 
 | Crate | What it does | Port in the container |
 | --- | --- | --- |
@@ -19,7 +18,7 @@ is scaffold is in `ARCHITECTURE.md`.
 
 ## Build and check
 
-Needs Rust stable (1.80 or later; developed on 1.97).
+Use stable Rust. The December build used Rust 1.100.1 and SQLx 0.8.6.
 
 ```sh
 cd backend
@@ -46,12 +45,9 @@ TEST_DATABASE_URL=postgres://tagwise:tagwise@localhost:5453/tagwise_register \
   cargo test -p tagwise-register --test register_db -- --ignored --test-threads=1
 ```
 
-They cover: stock never going below zero when ten requests issue at once,
-a retried adjustment applying once, a stale asset edit coming back as a
-conflict, another workspace getting "not found", and scan classification.
-CI runs them on every pull request against a PostgreSQL service (the
-`register-db` job); all five passed on 9 October 2026. They have not been
-run on the development machine, where Docker was not running.
+Seven PostgreSQL tests cover concurrent issues, sequential and simultaneous
+retries, stale edits, workspace isolation, scan classification and scoped
+stock paging. They passed locally on PostgreSQL 15 and on PR #59.
 
 ## Identity and register together
 
@@ -70,11 +66,8 @@ TW_IDENTITY_URL=http://127.0.0.1:8281 TW_REGISTER_URL=http://127.0.0.1:8282 \
   node scripts/smoke-identity-register.mjs
 ```
 
-On 9 October 2026 it passed 14 of 14 checks that way, with both services
-running from their development binaries. It has not been run through the
-gateway, because the service images have not been built: the backend
-Dockerfile does one release build per service, which did not fit the
-development machine's free disk.
+The direct smoke test passed 14 of 14 locally on 31 December. The
+[launch checks](LAUNCH.md) also exercise the counter using a test proxy.
 
 ## Running a service on its own
 
