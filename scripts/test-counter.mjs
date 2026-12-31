@@ -88,6 +88,7 @@ try {
     'Expiry date': '2028-08-31',
   }))
     await field(name).fill(value);
+  await field('Expiry date').blur();
   await shot('item');
   await tap('Save item');
   await field('Quantity').fill('24');
@@ -142,7 +143,10 @@ try {
   await audit('stock');
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await field('Search or scan').fill('6001234500081');
+  await shot('lookup');
   await field('Search or scan').press('Enter');
+  await button('Increase quantity').waitFor();
+  await shot('one');
   await tap('Increase quantity');
   await shot('issue');
   // Lose the response after commit. Retrying must not issue twice.
@@ -155,6 +159,8 @@ try {
     { times: 1 },
   );
   await tap('Issue 2');
+  await button('Retry movement').waitFor();
+  await shot('retry');
   await tap('Retry movement');
   await page.getByText(/Issued 2 · 22 on hand/).waitFor();
   await shot('receipt');
@@ -173,6 +179,7 @@ try {
   await shot('phone-item');
   await field('Quantity').blur();
   await tap('Switch to the dark theme');
+  await page.evaluate(() => window.scrollTo(0,0));
   await shot('phone-dark');
   const small = await page.evaluate(() =>
     [...document.querySelectorAll('input,button')]

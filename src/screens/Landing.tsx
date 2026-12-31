@@ -472,9 +472,9 @@ export default function Landing() {
               </p>
               <div className={styles.ctas}>
                 <Cta href={start}>{action}</Cta>
-                <Cta href="#features" kind="secondary">
-                  See the features
-                </Cta>
+                <a href="/film/tagwise.mp4" className={`${styles.btn} ${styles.secondary}`}>
+                  Watch the counter · 41s
+                </a>
               </div>
               <p className={styles.fine}>{connected ? <a href="/app">Explore the sample workspace without signing in</a> : 'The sample workspace runs in your browser. Use invented data only.'}</p>
             </div>
