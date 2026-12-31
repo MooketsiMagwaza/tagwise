@@ -197,3 +197,60 @@ async fn count_scans_are_classified() {
         ScanResult::Unknown
     );
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: see the module docs"]
+async fn concurrent_replays_leave_one_receipt_and_one_audit_entry() {
+    let db = pool().await;
+    let repo = RegisterRepository::new(db.clone());
+    let (ws, owner, _, _, line) = fixture(&db, &repo).await;
+    let issue = || repo.adjust_stock(ws, line, -5, "Counter", "retry", owner);
+    let (a, b) = tokio::join!(issue(), issue());
+    assert_eq!(a.unwrap().quantity, 0);
+    assert_eq!(b.unwrap().quantity, 0);
+    assert!(repo
+        .adjust_stock(ws, line, 1, "Counter", "retry", owner)
+        .await
+        .is_err());
+    assert_eq!(repo.activity(ws, 10).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: see the module docs"]
+async fn counter_pages_are_scoped_and_exact_codes_sort_first() {
+    use tagwise_register::repository::NewStock;
+    let db = pool().await;
+    let repo = RegisterRepository::new(db.clone());
+    let (ws, owner, site, _, _) = fixture(&db, &repo).await;
+    let other = repo.create_workspace("Other", "OT", owner).await.unwrap();
+    let mut item = NewStock {
+        site_id: site,
+        name: "Paper".into(),
+        sku: String::new(),
+        unit: "pack".into(),
+        barcode: None,
+        batch: None,
+        expires_on: None,
+        reorder_at: 2,
+    };
+    for i in 0..30 {
+        item.sku = format!("PAPER-{i}");
+        repo.create_stock(ws, &item, owner).await.unwrap();
+    }
+    assert!(repo.create_stock(ws, &item, owner).await.is_err());
+    assert!(repo.create_stock(other.id, &item, owner).await.is_err());
+    assert!(repo
+        .stock_page(other.id, site, "", 0)
+        .await
+        .unwrap()
+        .is_empty());
+    let page = repo.stock_page(ws, site, "paper", 0).await.unwrap();
+    assert_eq!(page.len(), 25);
+    assert_eq!(
+        repo.stock_page(ws, site, "paper", 25).await.unwrap().len(),
+        6
+    );
+    let hits = repo.stock_page(ws, site, "paper-2", 0).await.unwrap();
+    assert_eq!(hits[0].sku, "PAPER-2");
+    assert_eq!(hits.len(), 11);
+}

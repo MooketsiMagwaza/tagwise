@@ -1248,6 +1248,37 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "site_id",
+            "in": "query",
+            "description": "Supply a site to page the register in groups of 25.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "nullable": true,
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -1263,6 +1294,54 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "stock"
+        ],
+        "operationId": "create_stock",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewStock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockLine"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": ""
           }
         },
         "security": [
@@ -3280,6 +3359,48 @@
           "notes": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "NewStock": {
+        "type": "object",
+        "required": [
+          "site_id",
+          "sku",
+          "name",
+          "unit",
+          "reorder_at"
+        ],
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "barcode": {
+            "type": "string",
+            "nullable": true
+          },
+          "batch": {
+            "type": "string",
+            "nullable": true
+          },
+          "expires_on": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "reorder_at": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },

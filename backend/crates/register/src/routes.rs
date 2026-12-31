@@ -32,7 +32,10 @@ pub fn build_router(state: AppState) -> Router {
             "/v1/workspaces/:ws/assets/:id",
             get(register::asset).patch(register::edit_asset),
         )
-        .route("/v1/workspaces/:ws/stock", get(register::stock))
+        .route(
+            "/v1/workspaces/:ws/stock",
+            get(register::stock).post(register::create_stock),
+        )
         .route(
             "/v1/workspaces/:ws/stock/:id/adjust",
             post(register::adjust_stock),

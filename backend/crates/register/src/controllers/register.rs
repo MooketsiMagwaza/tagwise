@@ -15,7 +15,8 @@ use uuid::Uuid;
 
 use crate::domain::{can, validate_adjustment, Action, AdjustError, Role, EDITABLE_STATUSES};
 use crate::repository::{
-    ActivityEntry, Asset, AssetPatch, Comment, Count, EditOutcome, Site, StockLine, Workspace,
+    ActivityEntry, Asset, AssetPatch, Comment, Count, EditOutcome, NewStock, Site, StockLine,
+    Workspace,
 };
 use crate::state::AppState;
 
@@ -215,15 +216,73 @@ pub async fn edit_asset(
 
 // ── stock ────────────────────────────────────────────────────────────────
 
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct StockQuery {
+    /// Supply a site to page the register in groups of 25.
+    site_id: Option<Uuid>,
+    search: Option<String>,
+    offset: Option<u32>,
+}
+
 #[utoipa::path(get, path = "/v1/workspaces/{ws}/stock", tag = "stock",
-    params(("ws" = Uuid, Path, description = "Workspace id")), responses((status = 200, body = [StockLine])))]
+    params(("ws" = Uuid, Path, description = "Workspace id"), StockQuery), responses((status = 200, body = [StockLine])))]
 pub async fn stock(
     State(state): State<AppState>,
     user: AuthUser,
     Path(ws): Path<Uuid>,
+    Query(q): Query<StockQuery>,
 ) -> AppResult<Json<Vec<StockLine>>> {
     authorise(&state, &user, ws, None).await?;
+    if let Some(site) = q.site_id {
+        let term = q.search.as_deref().unwrap_or_default().trim();
+        if term.len() > 160 {
+            return Err(AppError::BadRequest("Shorten your search.".into()));
+        }
+        return Ok(Json(
+            state
+                .register
+                .stock_page(ws, site, term, i64::from(q.offset.unwrap_or_default()))
+                .await?,
+        ));
+    }
+    if q.offset.is_some() || q.search.is_some() {
+        return Err(AppError::BadRequest("Choose a site to search.".into()));
+    }
     Ok(Json(state.register.stock(ws).await?))
+}
+
+#[utoipa::path(post, path = "/v1/workspaces/{ws}/stock", tag = "stock", request_body = NewStock,
+    params(("ws" = Uuid, Path, description = "Workspace id")), responses((status = 201, body = StockLine), (status = 409)))]
+pub async fn create_stock(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(ws): Path<Uuid>,
+    Json(input): Json<NewStock>,
+) -> AppResult<(StatusCode, Json<StockLine>)> {
+    authorise(&state, &user, ws, Some(Action::StockAdjust)).await?;
+    if [&input.name, &input.sku, &input.unit]
+        .iter()
+        .any(|s| s.trim().is_empty() || s.len() > 160)
+        || input.batch.as_ref().is_some_and(|s| s.len() > 160)
+        || input.reorder_at < 0
+        || input
+            .barcode
+            .as_ref()
+            .is_some_and(|b| !(8..=14).contains(&b.len()) || !b.bytes().all(|c| c.is_ascii_digit()))
+    {
+        return Err(AppError::BadRequest(
+            "Check the item details and barcode (8 to 14 digits).".into(),
+        ));
+    }
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            state
+                .register
+                .create_stock(ws, &input, user.account_id)
+                .await?,
+        ),
+    ))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -246,6 +305,9 @@ pub async fn adjust_stock(
     Json(req): Json<AdjustReq>,
 ) -> AppResult<Json<StockLine>> {
     authorise(&state, &user, ws, Some(Action::StockAdjust)).await?;
+    if req.reason.len() > 500 {
+        return Err(AppError::BadRequest("Shorten the reason.".into()));
+    }
     let key = headers.get("idempotency-key").and_then(|v| v.to_str().ok());
     validate_adjustment(req.delta, key).map_err(|e| {
         AppError::BadRequest(
