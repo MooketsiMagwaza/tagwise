@@ -79,24 +79,24 @@ site); every file is under 150 KB.
 | QR labels | A4 sheets of 18 and single labels render with working QR codes. **Not yet printed and scanned from paper** |
 | Excel and CSV import | Works with the practice register: column matching, row checks, duplicates, problem report |
 | Excel and CSV export | Built, with a formula guard. The files were not opened in a spreadsheet program during testing |
-| Batch and expiry tracking | Stock lines store a batch and expiry date; the table highlights expired and near-expiry dates, the dashboard calls out batches expiring within 60 days, and a saved view isolates expiring stock |
+| Batch and expiry tracking | The counter filters low stock and in-stock batches that have expired or expire within 60 days. Search includes every batch at the selected site. The sample dashboard also highlights upcoming expiry. |
 | Stock-takes | Works in the browser (tried with the simulated counter, typed scans, repeats and unknown codes). Updates between tabs use the same mechanism that was shown working for edits |
 | Sites map | Works with an internet connection (OpenFreeMap tiles) |
 | Roles | The register checks membership and role on every counter request. Sample roles affect only the sample interface. |
 | Sign-in | Email code at `/counter`. Local and CI tests use development codes. Production email still requires verification. |
-| Data storage | Counter stock and movements live in PostgreSQL. Sample records stay in local storage. |
+| Data storage | Counter stock and movements live in PostgreSQL. A pending movement can be recovered on reload in the same tab. Sample records stay in local storage. |
 
 ## Backend and operations
 
 | Part | State |
 | --- | --- |
 | Services (shared, identity, register, notifications, media, ops) | **Tested**: formatting, clippy with warnings as errors, and 51 unit tests pass in CI |
-| Register rules | Seven PostgreSQL tests cover simultaneous issues and retries, stale edits, isolation, scan classification, stock creation and paging. |
+| Register rules | Nine PostgreSQL tests cover simultaneous issues and retries, stale edits, isolation, scan classification, paging, expiry filters and site history. |
 | API reference | **Real**: generated from the services' own OpenAPI documents (53 paths, 68 operations); a CI guard keeps the committed snapshot in step with the routes |
 | Documentation site (`docs-site/`) | **Builds** in CI; not deployed |
 | Development stack | The full development stack ran in October. The current browser checks use local identity and register services with a test proxy. |
 | Monitoring | See [monitoring](docs/OBSERVABILITY.md) for the checks and gaps. |
-| Identity and register | 14 smoke checks with development codes, including workspace isolation and logout. |
+| Identity and register | 15 smoke checks with development codes, including concurrent session refresh, workspace isolation and logout. |
 | Delivery | Real email, SMS and push delivery still require live provider testing. |
 | Web API | The counter calls identity and register with same-origin cookies. Other screens use the sample repository. |
 | Register's outbox, notifications from register, live updates between devices | **Not wired** |

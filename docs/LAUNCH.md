@@ -10,14 +10,24 @@ management in a connected browser. A full public launch remains on hold.
 2. Use Add item to enter the SKU, unit, reorder point and optional barcode,
    batch and expiry. Use a distinct SKU for each batch at the same site.
    Start at zero and record the first receipt with Receive.
-3. Scan into the search field with an Enter-terminated scanner, type a code
-   or open the camera. Check the site, unit, batch and expiry. For multiple
-   matching batches, select the right row before adjusting the quantity.
-4. Issue or receive units. Wait for the confirmed balance. After a lost
-   acknowledgement use Retry movement in the same panel. It reuses the
-   original key. After closing or reloading, check Activity before entering
-   anything again. There is no offline queue.
-5. Sign out before handing over the device. Do not share a login.
+3. Use **Show stock** to find lines at or below their reorder point.
+   Expired and expiring views include positive balances only. Expiring
+   covers today through day 60 using the till's local date. Verify its clock.
+4. Scan with an Enter-terminated scanner, type a code or open the camera.
+   Search clears the filter so it can find every matching batch at the site.
+   Check the site, unit, batch and expiry. Select the correct row when
+   several batches share a barcode. Confirm the adjustment separately.
+5. Wait for the confirmed balance. After a lost acknowledgement, use
+   **Retry movement**. This submits the original movement once if the
+   server missed it, or reads the current balance if it already committed.
+   A later receipt or issue by another operator can change that balance.
+6. If you reload, use the **same tab, operator and store** to review and
+   retry the unconfirmed movement. The counter never submits on reload.
+   Closing the tab or clearing session storage can lose this recovery
+   information. Check Activity and reconcile with a supervisor before
+   re-entering an uncertain change. Activity shows the 25 most recent
+   stock entries for the selected site. There is no offline queue.
+7. Sign out before handing over the device. Do not share a login.
 
 The [41-second walkthrough](../public/film/tagwise.mp4) uses invented
 pharmacy records. It follows 24 boxes in batch A208, issues two, loses
@@ -28,10 +38,10 @@ phone and till views both show 22 remaining.
 
 | Area | Evidence | Before live use |
 | --- | --- | --- |
-| Inventory | Seven PostgreSQL tests, including concurrent issues, repeated keys, cross-workspace isolation and 25-row searches | Reconcile a representative opening inventory, two operators and several batches sharing a barcode |
-| Sign-in | 14 direct smoke checks and Chromium verification of cookie refresh and logout using development codes | Validate actual mail, TLS proxy, role provisioning and expiry on a shared till |
-| Resource use | Entry JavaScript fell from 71.51 to 56.04 kB gzip locally. 64 MiB V8 old-space limit, GPU disabled, 4× CPU throttle during issue. About 3.2 MB of live JS after reload and forced collection on a five-row store | Measure total browser and OS memory, latency and stability over a full shift with the largest expected store on the slowest actual terminal |
-| Touch | 800 × 600 action visibility, 1024 × 768 workflow, phone and wide captures at 390 and 1440 px in both themes. Phone control dimensions checked at 44 px or more | Verify physical touch accuracy, scanner focus and on-screen keyboard |
+| Inventory | Nine PostgreSQL tests, including concurrent issues, repeated keys, cross-workspace isolation and 25-row searches | Reconcile a representative opening inventory, two operators and several batches sharing a barcode |
+| Sign-in | 15 direct smoke checks and Chromium verification of two-tab sign-out during refresh using development codes | Validate actual mail, TLS proxy, role provisioning and expiry on a shared till |
+| Resource use | Entry JavaScript fell from 71.51 to 56.07 kB gzip locally. 64 MiB V8 old-space limit, GPU disabled, 4× CPU throttle during issue. About 3.2 MB of live JS after reload and forced collection on a five-row store | Measure total browser and OS memory, latency and stability over a full shift with the largest expected store on the slowest actual terminal |
+| Touch | 800 × 600 action visibility, 1024 × 768 workflow, phone and wide captures at 390 and 1440 px in both themes. Mocked two-site tests checked controls at 44 px or more from 320 to 1440 px | Verify physical touch accuracy, scanner focus and on-screen keyboard |
 | Accessibility | Axe WCAG A/AA checks on sign-in, inventory and dark phone detail | Screen-reader session and full keyboard-only workflow |
 | Camera and paper | Synthetic camera feed decoded by ZXing. All three URLs decoded from a rendered A4 PDF with ZBar | Scan the printed sheet on Android and iOS, test actual shop barcodes and printer margins |
 | Operations | Compose guard, CI and [deployment procedure](DEPLOY.md) | Restore rehearsal, alerts, real deployment, incident owner, rollback test and independent review |
@@ -61,6 +71,7 @@ MCT-00003. Browser evidence is written under ignored `test-results/counter/`.
 
 ## Research and file inventory
 
+- [Counter research and test cases](reference/counter-feature-research.md) cover repeated scans, retry recovery, batch selection and decoder reuse.
 - Product origin and the pharmacy workflow are in the [README](../README.md).
   [Design](DESIGN.md), [architecture](../ARCHITECTURE.md), the [decision records](adr/README.md)
   and [provenance](../PROVENANCE.md) describe design choices and code origins.

@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Store } from 'lucide-react';
 import { Button, TextField } from '../../ui';
-import { request, CounterError, type Choice } from '../../data/counter';
+import { request, CounterError, logout, onSessionEnd, type StoreChoice } from '../../data/counter';
 import { Logo } from '../bits';
 import { ThemeToggle } from '../ThemeToggle';
-import { Register } from './Register';
+import { Register, type MovementLock } from './Register';
 import styles from './Counter.module.css';
 
 function SignIn({ onEnter }: { onEnter: () => void }) {
@@ -89,18 +89,30 @@ function SignIn({ onEnter }: { onEnter: () => void }) {
 }
 
 export default function Counter() {
-  const [spaces, setSpaces] = useState<Choice[]>();
-  const [workspace, setWorkspace] = useState<Choice>();
+  const [lock, setLock] = useState<MovementLock>();
+  const [spaces, setSpaces] = useState<StoreChoice[]>();
+  const [workspace, setWorkspace] = useState<StoreChoice>();
   const [signedOut, setSignedOut] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  useEffect(
+    () =>
+      onSessionEnd(() => {
+        setWorkspace(undefined);
+        setSpaces(undefined);
+        setLock(undefined);
+        setError('');
+        setSignedOut(true);
+      }),
+    [],
+  );
   const enabled = !!import.meta.env.VITE_API_URL;
   useEffect(() => {
     document.title = 'Stock counter · Tagwise';
     if (!enabled || signedOut) return;
     let current = true;
-    request<Choice[]>('workspaces')
+    request<StoreChoice[]>('workspaces')
       .then((rows) => {
         if (current) setSpaces(rows);
       })
@@ -118,10 +130,7 @@ export default function Counter() {
     setBusy(true);
     setError('');
     try {
-      await request('auth/logout', {});
-      setWorkspace(undefined);
-      setSpaces(undefined);
-      setSignedOut(true);
+      await logout();
     } catch {
       setError('Sign-out failed. Keep this device with you and retry.');
     } finally {
@@ -135,11 +144,17 @@ export default function Counter() {
     setBusy(true);
     setError('');
     try {
-      const created = await request<Choice>('workspaces', { name, tag_prefix: 'TW' });
+      const created = await request<StoreChoice>('workspaces', { name, tag_prefix: 'TW' });
       setSpaces([...(spaces ?? []), created]);
       setWorkspace(created);
     } catch (e) {
-      setError((e as Error).message);
+      if (e instanceof CounterError && (!e.status || e.status === 408 || e.status >= 500)) {
+        // Reconcile before permitting another create after a missing reply.
+        setSpaces(undefined);
+        setError('No confirmation. Reload the store list before creating another store.');
+      } else if (!(e instanceof CounterError && e.status === 401)) {
+        setError((e as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -147,7 +162,7 @@ export default function Counter() {
   return (
     <main className={styles.frame}>
       <header className={styles.bar}>
-        <a href="/" aria-label="Tagwise home">
+        <a href={lock ? undefined : '/'} aria-label="Tagwise home">
           <Logo />
         </a>
         {spaces && (
@@ -155,6 +170,7 @@ export default function Counter() {
             {workspace && (
               <Button
                 variant="ghost"
+                disabled={!!lock || busy}
                 onClick={() => {
                   setWorkspace(undefined);
                   setError('');
@@ -163,7 +179,7 @@ export default function Counter() {
                 Stores
               </Button>
             )}
-            <Button variant="secondary" disabled={busy} onClick={signOut}>
+            <Button variant="secondary" disabled={busy || lock === 'saving'} onClick={signOut}>
               Sign out
             </Button>
           </div>
@@ -199,7 +215,7 @@ export default function Counter() {
           )}
         </section>
       ) : workspace ? (
-        <Register key={workspace.id} workspace={workspace} />
+        <Register key={workspace.id} workspace={workspace} lock={lock} setLock={setLock} />
       ) : (
         <section className={styles.panel}>
           <h1>{spaces.length ? 'Choose a store' : 'Set up your store'}</h1>
@@ -207,6 +223,7 @@ export default function Counter() {
             <button
               className={styles.line}
               key={s.id}
+              disabled={busy}
               onClick={() => {
                 setWorkspace(s);
                 setError('');

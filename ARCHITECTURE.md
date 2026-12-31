@@ -4,6 +4,15 @@ The stock counter and sample workspace have separate data paths.
 `/counter` calls identity and register through a same-origin gateway.
 The browser sends HttpOnly cookies. The gateway rewrites the refresh
 cookie path to `/api/v1/auth`. No bearer credentials go into web storage.
+The counter records a single unconfirmed movement per operator and store
+in session storage before dispatch. It holds site and line IDs, the signed
+quantity and a random retry key. A reload looks up the line at that site
+and waits for explicit confirmation. A retry reuses the same key. The
+register checks the operator against the authenticated member and locks
+the line while recording the movement and its activity entry.
+Web Locks serialize cookie changes in supported browsers. BroadcastChannel
+tells other counter tabs when the session changes.
+
 `/app` always uses the local sample repository. A failed counter connection
 cannot redirect a stock write to the sample.
 

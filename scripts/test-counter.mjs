@@ -96,14 +96,16 @@ try {
   await tap('Receive 24');
   await page.getByText(/Received 24/).waitFor();
   await shot('received');
-  const stockURL = (
+  const firstPage = new URL(
     await page.evaluate(() =>
       performance
         .getEntriesByType('resource')
         .map((r) => r.name)
         .find((s) => s.includes('/stock?')),
-    )
-  ).split('?')[0];
+    ),
+  );
+  const stockURL = firstPage.origin + firstPage.pathname;
+  const site = firstPage.searchParams.get('site_id');
   for (const [sku, name, unit] of [
     ['DRE-01', 'Sterile dressings', 'pack'],
     ['GEL-04', 'Hand sanitiser', 'bottle'],
@@ -112,14 +114,7 @@ try {
   ]) {
     const res = await context.request.post(stockURL, {
       data: {
-        site_id: new URL(
-          await page.evaluate(() =>
-            performance
-              .getEntriesByType('resource')
-              .map((r) => r.name)
-              .find((s) => s.includes('/stock?')),
-          ),
-        ).searchParams.get('site_id'),
+        site_id: site,
         sku,
         name,
         unit,
@@ -141,6 +136,14 @@ try {
   await page.getByText('Cotton swabs').waitFor();
   await shot('stock');
   await audit('stock');
+  await field('Show stock').selectOption('low');
+  await page.getByText('Cotton swabs').waitFor({ state: 'hidden' });
+  await page.getByText('Face masks').waitFor();
+  assert.equal(await page.getByText('Exam gloves').count(), 0);
+  const keys = [];
+  page.on('request', (req) => {
+    if (req.url().endsWith('/adjust')) keys.push(req.headers()['idempotency-key']);
+  });
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await field('Search or scan').fill('6001234500081');
   await shot('lookup');
@@ -161,9 +164,24 @@ try {
   await tap('Issue 2');
   await button('Retry movement').waitFor();
   await shot('retry');
+  for (const control of ['Close', 'Stores', 'Refresh stock', 'Add item'])
+    assert(await button(control).isDisabled());
+  assert(await field('Quantity').isDisabled());
+  await page.route('**/adjust', (route) => route.fulfill({ status: 429 }), { times: 1 });
+  await tap('Retry movement');
+  await page.getByText(/Too many requests/).waitFor();
   await tap('Retry movement');
   await page.getByText(/Issued 2 · 22 on hand/).waitFor();
   await shot('receipt');
+  assert(keys[0] && keys.length === 3 && new Set(keys).size === 1);
+  // USB wedge scanners emit real keystrokes, with no click or fill between codes.
+  for (const code of ['DRE-01', 'MSK-02', 'MSK-02']) {
+    await page.keyboard.type(code);
+    await page.keyboard.press('Enter');
+    await page.getByRole('region', { name: 'Stock movement' }).getByText(new RegExp(code)).waitFor();
+    await page.keyboard.press('Escape');
+    await button('Close').waitFor({ state: 'hidden' });
+  }
   await tap('Activity');
   await page.getByText(/-2 · 22 on hand/).waitFor();
   await shot('history');
@@ -179,7 +197,7 @@ try {
   await shot('phone-item');
   await field('Quantity').blur();
   await tap('Switch to the dark theme');
-  await page.evaluate(() => window.scrollTo(0,0));
+  await page.evaluate(() => window.scrollTo(0, 0));
   await shot('phone-dark');
   const small = await page.evaluate(() =>
     [...document.querySelectorAll('input,button')]
@@ -207,7 +225,106 @@ try {
   await page.getByText('Cotton swabs').waitFor();
   await cdp.send('HeapProfiler.collectGarbage');
   console.log('JS heap after reload', await cdp.send('Runtime.getHeapUsage'));
-  await tap('Sign out');
+  // Issue the last three boxes. Reload with zero left and no acknowledgement.
+  await page.getByText('Face masks').tap();
+  await field('Quantity').fill('3');
+  await page.route(
+    '**/adjust',
+    async (route) => {
+      assert.equal((await route.fetch()).status(), 200);
+      await route.fulfill({ status: 408 });
+    },
+    { times: 1 },
+  );
+  await tap('Issue 3');
+  await button('Retry movement').waitFor();
+  await page.reload();
+  await page.getByText(/Mowana Pharmacy/).tap();
+  await button('Retry movement').waitFor();
+  assert.equal(keys.length, 4, 'No automatic write on reload');
+  assert.equal(await field('Quantity').inputValue(), '3');
+  await tap('Retry movement');
+  await page.getByText(/Issued 3 · 0 on hand/).waitFor();
+  assert.equal(keys.length, 5);
+  assert.equal(keys[3], keys[4]);
+  assert.notEqual(keys[0], keys[3]);
+  assert.equal(
+    await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('tw:movement:')).length),
+    0,
+  );
+  await tap('Activity');
+  await page.getByText(/-3 · 0 on hand/).waitFor();
+  assert.equal(await page.getByText(/-3 · 0 on hand/).count(), 1);
+  await page.keyboard.press('Escape');
+
+  // Scanning should expose all batches, even when one was hidden by a filter.
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  for (const [batch, expires_on] of [
+    ['B209', tomorrow],
+    ['A207', '2000-01-01'],
+  ]) {
+    const res = await context.request.post(stockURL, {
+      data: {
+        site_id: site,
+        sku: batch,
+        batch,
+        name: 'Exam gloves',
+        unit: 'box',
+        barcode: '6001234500081',
+        expires_on,
+        reorder_at: 0,
+      },
+    });
+    assert.equal(res.status(), 201);
+    const { id } = await res.json();
+    const result = await context.request.post(stockURL + '/' + id + '/adjust', {
+      headers: { 'Idempotency-Key': batch },
+      data: { delta: 12, reason: 'Delivery' },
+    });
+    assert.equal(result.status(), 200);
+  }
+  await field('Show stock').selectOption('expired');
+  await page.getByText(/A207/).waitFor();
+  assert.equal(await page.getByText(/B209/).count(), 0);
+  await field('Show stock').selectOption('expiring');
+  await page.getByText(/B209/).waitFor();
+  assert.equal(await page.getByText(/A207/).count(), 0);
+  await field('Search or scan').fill('6001234500081');
+  await field('Search or scan').press('Enter');
+  await page.getByText(/A207/).waitFor();
+  assert.equal(await page.getByText('Exam gloves').count(), 3);
+  assert.equal(await button('Issue 1').count(), 0);
+  assert.equal(await field('Show stock').inputValue(), 'all');
+
+  // A second tab signs out while this tab has a refresh in flight.
+  const secondTab = await context.newPage();
+  await secondTab.goto(page.url());
+  const signOut = secondTab.getByRole('button', { name: 'Sign out' });
+  await signOut.waitFor();
+  await context.clearCookies({ name: 'tw_session' });
+  const hold = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  await page.route(
+    '**/auth/refresh',
+    async (route) => {
+      started.resolve();
+      await hold.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await tap('Refresh stock');
+  await Promise.race([
+    started.promise,
+    page.waitForTimeout(5000).then(() => {
+      throw new Error('missing refresh');
+    }),
+  ]);
+  await signOut.tap();
+  assert(await signOut.isDisabled(), 'Waiting for the other tab to finish refreshing');
+  hold.resolve();
+  await secondTab.getByLabel('Email address').waitFor();
+  await secondTab.close();
   await field('Email address').waitFor();
   assert(!(await context.cookies()).some((c) => c.name.startsWith('tw_')));
   await page.reload();

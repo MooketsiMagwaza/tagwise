@@ -47,14 +47,14 @@ async function zxingDecoder() {
     Z.BarcodeFormat.CODE_128,
     Z.BarcodeFormat.CODE_39,
     Z.BarcodeFormat.UPC_A,
+    Z.BarcodeFormat.UPC_E,
   ]);
-  hints.set(Z.DecodeHintType.TRY_HARDER, true);
   const reader = new Z.MultiFormatReader();
   reader.setHints(hints);
   return (canvas: HTMLCanvasElement): string | null => {
     try {
       const source = new Z.HTMLCanvasElementLuminanceSource(canvas);
-      return reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(source))).getText();
+      return reader.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(source))).getText();
     } catch {
       return null; // NotFoundException on most frames: nothing in view yet
     } finally {
@@ -139,8 +139,10 @@ export function Scanner({ onScan, hint, paused = false }: { onScan: (value: stri
             detecting = false;
           }
         } else if (decode) {
-          const w = Math.min(el.videoWidth, 720);
-          const h = Math.round((el.videoHeight * w) / el.videoWidth);
+          // Bound the long edge in either orientation, including portrait cameras.
+          const scale = Math.min(1, 720 / Math.max(el.videoWidth, el.videoHeight));
+          const w = Math.max(1, Math.round(el.videoWidth * scale));
+          const h = Math.max(1, Math.round(el.videoHeight * scale));
           if (canvas.width !== w || canvas.height !== h) {
             canvas.width = w;
             canvas.height = h;
