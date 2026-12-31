@@ -31,6 +31,7 @@ use crate::repository::{ActivityEntry, Asset, Comment, Count, Site, StockLine, W
         Site,
         Asset,
         StockLine,
+        crate::repository::StockFilter,
         crate::repository::NewStock,
         Count,
         Comment,

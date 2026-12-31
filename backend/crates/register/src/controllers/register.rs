@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use crate::domain::{can, validate_adjustment, Action, AdjustError, Role, EDITABLE_STATUSES};
 use crate::repository::{
-    ActivityEntry, Asset, AssetPatch, Comment, Count, EditOutcome, NewStock, Site, StockLine,
-    Workspace,
+    ActivityEntry, Asset, AssetPatch, Comment, Count, EditOutcome, NewStock, Site, StockFilter,
+    StockLine, StockPage, Workspace,
 };
 use crate::state::AppState;
 
@@ -68,7 +68,7 @@ pub async fn create_workspace(
     Json(req): Json<CreateWorkspaceReq>,
 ) -> AppResult<(StatusCode, Json<Workspace>)> {
     let name = req.name.trim();
-    if name.is_empty() || name.len() > 120 {
+    if name.is_empty() || name.chars().count() > 120 {
         return Err(AppError::BadRequest(
             "a workspace needs a name of up to 120 characters".into(),
         ));
@@ -222,6 +222,11 @@ pub struct StockQuery {
     site_id: Option<Uuid>,
     search: Option<String>,
     offset: Option<u32>,
+    filter: Option<StockFilter>,
+    /// Local calendar date on the till. Defaults to the current UTC date.
+    today: Option<chrono::NaiveDate>,
+    /// Restore one pending movement even if it has fallen off the first page.
+    line_id: Option<Uuid>,
 }
 
 #[utoipa::path(get, path = "/v1/workspaces/{ws}/stock", tag = "stock",
@@ -235,17 +240,32 @@ pub async fn stock(
     authorise(&state, &user, ws, None).await?;
     if let Some(site) = q.site_id {
         let term = q.search.as_deref().unwrap_or_default().trim();
-        if term.len() > 160 {
+        if term.chars().count() > 160 {
             return Err(AppError::BadRequest("Shorten your search.".into()));
         }
         return Ok(Json(
             state
                 .register
-                .stock_page(ws, site, term, i64::from(q.offset.unwrap_or_default()))
+                .stock_page(
+                    ws,
+                    site,
+                    StockPage {
+                        term,
+                        offset: q.offset.unwrap_or_default(),
+                        filter: q.filter.unwrap_or_default(),
+                        today: q.today,
+                        line_id: q.line_id,
+                    },
+                )
                 .await?,
         ));
     }
-    if q.offset.is_some() || q.search.is_some() {
+    if q.offset.is_some()
+        || q.search.is_some()
+        || q.filter.is_some()
+        || q.today.is_some()
+        || q.line_id.is_some()
+    {
         return Err(AppError::BadRequest("Choose a site to search.".into()));
     }
     Ok(Json(state.register.stock(ws).await?))
@@ -262,8 +282,11 @@ pub async fn create_stock(
     authorise(&state, &user, ws, Some(Action::StockAdjust)).await?;
     if [&input.name, &input.sku, &input.unit]
         .iter()
-        .any(|s| s.trim().is_empty() || s.len() > 160)
-        || input.batch.as_ref().is_some_and(|s| s.len() > 160)
+        .any(|s| s.trim().is_empty() || s.chars().count() > 160)
+        || input
+            .batch
+            .as_ref()
+            .is_some_and(|s| s.chars().count() > 160)
         || input.reorder_at < 0
         || input
             .barcode
@@ -287,6 +310,8 @@ pub async fn create_stock(
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct AdjustReq {
+    /// Reject a stale till if another operator has since signed in.
+    pub operator_id: Option<Uuid>,
     /// Positive to receive, negative to issue.
     pub delta: i32,
     #[serde(default)]
@@ -305,6 +330,9 @@ pub async fn adjust_stock(
     Json(req): Json<AdjustReq>,
 ) -> AppResult<Json<StockLine>> {
     authorise(&state, &user, ws, Some(Action::StockAdjust)).await?;
+    if req.operator_id.is_some_and(|id| id != user.account_id) {
+        return Err(AppError::Unauthorized);
+    }
     if req.reason.len() > 500 {
         return Err(AppError::BadRequest("Shorten the reason.".into()));
     }
@@ -463,13 +491,31 @@ pub async fn add_comment(
     Ok((StatusCode::CREATED, Json(comment)))
 }
 
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct ActivityQuery {
+    /// Restrict to stock at one site before applying the limit.
+    site_id: Option<Uuid>,
+    /// Most recent entries, between 1 and 200.
+    limit: Option<u32>,
+}
+
 #[utoipa::path(get, path = "/v1/workspaces/{ws}/activity", tag = "activity",
-    params(("ws" = Uuid, Path, description = "Workspace id")), responses((status = 200, body = [ActivityEntry])))]
+    params(("ws" = Uuid, Path, description = "Workspace id"), ActivityQuery), responses((status = 200, body = [ActivityEntry])))]
 pub async fn activity(
     State(state): State<AppState>,
     user: AuthUser,
     Path(ws): Path<Uuid>,
+    Query(q): Query<ActivityQuery>,
 ) -> AppResult<Json<Vec<ActivityEntry>>> {
     authorise(&state, &user, ws, None).await?;
-    Ok(Json(state.register.activity(ws, 200).await?))
+    Ok(Json(
+        state
+            .register
+            .activity(
+                ws,
+                q.site_id,
+                i64::from(q.limit.unwrap_or(200).clamp(1, 200)),
+            )
+            .await?,
+    ))
 }

@@ -15,6 +15,9 @@ use crate::domain::{classify_scan, is_conflict, ScanResult};
 
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
 pub struct Workspace {
+    /// The current member, used to scope pending till operations.
+    pub account_id: Uuid,
+    pub role: String,
     pub id: Uuid,
     pub name: String,
     pub tag_prefix: String,
@@ -69,6 +72,16 @@ pub struct StockLine {
     pub batch: Option<String>,
     pub expires_on: Option<NaiveDate>,
     pub version: i32,
+}
+
+impl StockLine {
+    fn activity_label(&self) -> String {
+        let mut label = format!("{} {}", self.sku, self.name);
+        if let Some(batch) = self.batch.as_deref().filter(|b| !b.is_empty()) {
+            label.push_str(&format!(" · Batch {batch}"));
+        }
+        label
+    }
 }
 
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
@@ -148,6 +161,25 @@ pub struct NewStock {
     pub reorder_at: i32,
 }
 
+#[derive(Debug, Default, Clone, Copy, serde::Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum StockFilter {
+    #[default]
+    All,
+    Low,
+    Expired,
+    Expiring,
+}
+
+#[derive(Default)]
+pub struct StockPage<'a> {
+    pub term: &'a str,
+    pub offset: u32,
+    pub filter: StockFilter,
+    pub today: Option<NaiveDate>,
+    pub line_id: Option<Uuid>,
+}
+
 #[derive(Clone)]
 pub struct RegisterRepository {
     db: DbPool,
@@ -166,18 +198,18 @@ impl RegisterRepository {
         )
         .bind(workspace_id)
         .bind(account_id)
-        .fetch_optional(self.db.read())
+        .fetch_optional(self.db.write())
         .await?
         .ok_or(AppError::NotFound("workspace"))
     }
 
     pub async fn my_workspaces(&self, account_id: Uuid) -> AppResult<Vec<Workspace>> {
         Ok(sqlx::query_as::<_, Workspace>(
-            "SELECT w.* FROM workspaces w JOIN memberships m ON m.workspace_id = w.id \
+            "SELECT w.*, m.account_id, m.role FROM workspaces w JOIN memberships m ON m.workspace_id = w.id \
              WHERE m.account_id = $1 ORDER BY w.name",
         )
         .bind(account_id)
-        .fetch_all(self.db.read())
+        .fetch_all(self.db.write())
         .await?)
     }
 
@@ -190,10 +222,11 @@ impl RegisterRepository {
     ) -> AppResult<Workspace> {
         let mut tx = self.db.write().begin().await?;
         let ws = sqlx::query_as::<_, Workspace>(
-            "INSERT INTO workspaces (name, tag_prefix) VALUES ($1, $2) RETURNING *",
+            "INSERT INTO workspaces (name, tag_prefix) VALUES ($1, $2) RETURNING *, $3::uuid AS account_id, 'owner'::text AS role",
         )
         .bind(name)
         .bind(tag_prefix)
+        .bind(owner)
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(
@@ -215,7 +248,7 @@ impl RegisterRepository {
              WHERE workspace_id = $1 ORDER BY name",
         )
         .bind(workspace_id)
-        .fetch_all(self.db.read())
+        .fetch_all(self.db.write())
         .await?)
     }
 
@@ -319,20 +352,34 @@ impl RegisterRepository {
         &self,
         ws: Uuid,
         site: Uuid,
-        term: &str,
-        offset: i64,
+        page: StockPage<'_>,
     ) -> AppResult<Vec<StockLine>> {
+        let filter = match page.filter {
+            StockFilter::All => "all",
+            StockFilter::Low => "low",
+            StockFilter::Expired => "expired",
+            StockFilter::Expiring => "expiring",
+        };
         Ok(sqlx::query_as::<_, StockLine>(
             "SELECT * FROM stock_lines WHERE workspace_id=$1 AND site_id=$2
+             AND ($7::uuid IS NULL OR id=$7)
              AND ($3='' OR barcode=$3 OR strpos(lower(sku), lower($3))>0
                   OR strpos(lower(name), lower($3))>0 OR strpos(lower(batch), lower($3))>0)
+             AND ($5='all' OR ($5='low' AND quantity<=reorder_at)
+                  OR ($5='expired' AND quantity>0 AND expires_on<$6::date)
+                  OR ($5='expiring' AND quantity>0 AND expires_on BETWEEN $6::date AND $6::date + 60))
              ORDER BY (coalesce(barcode=$3,false) OR lower(sku)=lower($3)) DESC,
-                      name, expires_on, id LIMIT 25 OFFSET $4",
+                CASE WHEN $3<>'' THEN (quantity>0 AND (expires_on IS NULL OR expires_on>=$6::date)) END DESC,
+                CASE WHEN $3<>'' OR $5 IN ('expired','expiring') THEN expires_on END,
+                name, expires_on, id LIMIT 25 OFFSET $4",
         )
         .bind(ws)
         .bind(site)
-        .bind(term)
-        .bind(offset)
+        .bind(page.term)
+        .bind(i64::from(page.offset))
+        .bind(filter)
+        .bind(page.today.unwrap_or_else(|| Utc::now().date_naive()))
+        .bind(page.line_id)
         .fetch_all(self.db.write())
         .await?)
     }
@@ -357,7 +404,7 @@ impl RegisterRepository {
             .ok_or_else(|| AppError::Conflict("Check the site and use a unique SKU for each batch.".into()))?;
         sqlx::query("INSERT INTO activity (workspace_id,actor_id,kind,target_type,target_id,target_label,summary)
                      VALUES ($1,$2,'created','stock',$3,$4,'Added a stock line')")
-            .bind(ws).bind(actor).bind(line.id).bind(format!("{} {}", line.sku,line.name))
+            .bind(ws).bind(actor).bind(line.id).bind(line.activity_label())
             .execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(line)
@@ -410,7 +457,7 @@ impl RegisterRepository {
                 .execute(&mut *tx).await?;
             sqlx::query("INSERT INTO activity (workspace_id,actor_id,kind,target_type,target_id,target_label,summary)
                          VALUES ($1,$2,'stock_adjusted','stock',$3,$4,$5)")
-                .bind(workspace_id).bind(actor).bind(id).bind(format!("{} {}", line.sku,line.name))
+                .bind(workspace_id).bind(actor).bind(id).bind(line.activity_label())
                 .bind(format!("{delta:+} · {after} on hand · {reason}")).execute(&mut *tx).await?;
         }
         tx.commit().await?;
@@ -564,14 +611,23 @@ impl RegisterRepository {
         .await?)
     }
 
-    pub async fn activity(&self, workspace_id: Uuid, limit: i64) -> AppResult<Vec<ActivityEntry>> {
+    pub async fn activity(
+        &self,
+        workspace_id: Uuid,
+        site: Option<Uuid>,
+        limit: i64,
+    ) -> AppResult<Vec<ActivityEntry>> {
         Ok(sqlx::query_as::<_, ActivityEntry>(
             "SELECT id, at, actor_id, kind, target_type, target_id, target_label, summary, changes \
-             FROM activity WHERE workspace_id = $1 ORDER BY at DESC LIMIT $2",
+             FROM activity a WHERE workspace_id = $1 AND ($3::uuid IS NULL OR
+              (target_type='stock' AND EXISTS (SELECT 1 FROM stock_lines s
+               WHERE s.id=a.target_id AND s.workspace_id=$1 AND s.site_id=$3)))
+              ORDER BY at DESC, id DESC LIMIT $2",
         )
         .bind(workspace_id)
         .bind(limit)
-        .fetch_all(self.db.read())
+        .bind(site)
+        .fetch_all(self.db.write())
         .await?)
     }
 

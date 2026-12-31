@@ -45,14 +45,18 @@ TEST_DATABASE_URL=postgres://tagwise:tagwise@localhost:5453/tagwise_register \
   cargo test -p tagwise-register --test register_db -- --ignored --test-threads=1
 ```
 
-Seven PostgreSQL tests cover concurrent issues, sequential and simultaneous
+Nine PostgreSQL tests cover concurrent issues, sequential and simultaneous
 retries, stale edits, workspace isolation, scan classification and scoped
-stock paging. They passed locally on PostgreSQL 15 and on PR #59.
+stock paging, including expiry boundaries and site-specific history.
+All nine passed locally on PostgreSQL 15. The Redis checks also exercise
+repair of missing rate-limit expiries. Run them against an isolated test
+instance with `REDIS_URL=redis://localhost:6391 cargo test -p tagwise-shared middleware::rate_limit -- --ignored`.
 
 ## Identity and register together
 
 `scripts/smoke-identity-register.mjs` checks the two services working as one
-system: two accounts sign in by one-time code, one creates a workspace in
+system. Two accounts sign in by one-time code. Only one of two concurrent
+refreshes can rotate a session. One account creates a workspace in
 register, the other gets 404 for it, and after the first signs out at
 identity, register refuses the old token at once (the shared Redis denylist).
 It runs against the gateway by default, or against the services directly:
@@ -66,7 +70,7 @@ TW_IDENTITY_URL=http://127.0.0.1:8281 TW_REGISTER_URL=http://127.0.0.1:8282 \
   node scripts/smoke-identity-register.mjs
 ```
 
-The direct smoke test passed 14 of 14 locally on 31 December. The
+The direct smoke test passed 15 of 15 locally on 31 December. The
 [launch checks](LAUNCH.md) also exercise the counter using a test proxy.
 
 ## Running a service on its own

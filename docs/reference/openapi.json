@@ -786,6 +786,29 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "site_id",
+            "in": "query",
+            "description": "Restrict to stock at one site before applying the limit.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most recent entries, between 1 and 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "nullable": true,
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -1278,6 +1301,41 @@
               "format": "int32",
               "nullable": true,
               "minimum": 0
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/StockFilter"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          {
+            "name": "today",
+            "in": "query",
+            "description": "Local calendar date on the till. Defaults to the current UTC date.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "nullable": true
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "query",
+            "description": "Restore one pending movement even if it has fallen off the first page.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true
             }
           }
         ],
@@ -3119,6 +3177,12 @@
           "delta"
         ],
         "properties": {
+          "operator_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Reject a stale till if another operator has since signed in.",
+            "nullable": true
+          },
           "delta": {
             "type": "integer",
             "format": "int32",
@@ -3490,6 +3554,15 @@
           }
         }
       },
+      "StockFilter": {
+        "type": "string",
+        "enum": [
+          "all",
+          "low",
+          "expired",
+          "expiring"
+        ]
+      },
       "StockLine": {
         "type": "object",
         "required": [
@@ -3559,6 +3632,8 @@
       "Workspace": {
         "type": "object",
         "required": [
+          "account_id",
+          "role",
           "id",
           "name",
           "tag_prefix",
@@ -3566,6 +3641,14 @@
           "created_at"
         ],
         "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The current member, used to scope pending till operations."
+          },
+          "role": {
+            "type": "string"
+          },
           "id": {
             "type": "string",
             "format": "uuid"

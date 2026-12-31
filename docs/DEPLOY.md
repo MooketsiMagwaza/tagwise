@@ -7,7 +7,10 @@ databases, shared Redis, an email sender and HTTPS on one origin. The
 production profile in `docker/compose.prod.yml` runs the web client, two
 services, migration jobs and gateway. It expects managed data stores and
 an external TLS proxy. It does not run on the till. The till needs a
-browser and a connection.
+browser with session storage and a connection. Use a current browser with
+Web Locks and BroadcastChannel on a shared terminal. They coordinate
+cookie changes and sign-out between tabs. Validate the exact browser build
+before deploying. Use one counter tab per operator.
 
 The full development stack uses **development codes and placeholder secrets**.
 Keep it on localhost. Start it with
@@ -27,6 +30,8 @@ A standalone static host does not provide counter services.
    PostgreSQL databases for identity and register, with permission to run
    their migrations, and a shared private Redis instance. Use dedicated
    credentials per environment. Verify the mail sender with the provider.
+   Check that the Redis service supports EVAL with INCR, TTL and EXPIRE.
+   The rate limiter logs a warning and allows requests on Redis errors.
 2. Inject the following runtime values using the deployment secret store.
    Keep the deployment environment out of source control, images and logs.
    Docker operators can inspect container environment values.
