@@ -8,3 +8,6 @@ docs-site/.next
 .env.*
 !.env.example
 *.log
+.worktrees
+test-results
+playwright-report

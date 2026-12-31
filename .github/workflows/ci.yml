@@ -24,6 +24,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
       - name: Name gate
         run: npm run check:names
       - name: Lint
@@ -72,6 +73,16 @@ jobs:
         run: docker compose -f docker/observability/docker-compose.observability.yml config --quiet
       - name: Compose guard (labels, routes, networks, volumes, health checks)
         run: node docker/scripts/validate-compose.mjs
+
+      - name: Check the counter gateway configuration
+        run: |
+          docker build -f docker/nginx/Dockerfile --build-arg GATEWAY_CONF=docker/nginx/counter.conf -t counter-gateway .
+          docker run --rm counter-gateway nginx -t
+      - name: Verify the monitoring stack on a disposable runner
+        run: bash docker/scripts/check-monitoring.sh
+      - name: Monitoring diagnostics
+        if: failure()
+        run: docker compose -f docker/observability/docker-compose.observability.yml ps -a
 
   docs-site:
     name: Docs site builds

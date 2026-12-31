@@ -34,7 +34,13 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 const dockerDir = path.join(repoRoot, 'docker');
-const validationEnv = path.join(dockerDir, 'env', 'validation.env');
+// Synthetic render inputs only. Never read a developer's credentials.
+const renderInputs = {
+  TW_REVISION: 'ci', TW_ORIGIN: 'https://example.test', TW_INTERNAL_TOKEN: 'validation',
+  TW_JWT_SECRET: 'dev-only-never-start-this-validation-config', TW_REDIS_URL: 'redis://cache.invalid',
+  TW_IDENTITY_DB: 'postgres://identity.invalid/db', TW_REGISTER_DB: 'postgres://register.invalid/db',
+  TW_MAIL_FROM: 'test@example.test', TW_MAIL_KEY: 'validation',
+};
 
 const ENVS = [
   { name: 'demo', file: 'compose.demo.yml', requiresEnvFile: false, dataInternal: false },
@@ -74,9 +80,9 @@ function fail(scope, message) {
 
 function runConfig(envFile, withEnvFile) {
   const args = ['compose'];
-  if (withEnvFile) args.push('--env-file', validationEnv);
+  const env = withEnvFile ? { ...process.env, ...renderInputs } : process.env;
   args.push('-f', envFile, 'config', '--format', 'json');
-  return execFileSync('docker', args, { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return execFileSync('docker', args, { env, cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 function loadRendered(env) {
@@ -97,6 +103,7 @@ function assertFailsClosedWithoutEnv(env) {
   try {
     execFileSync('docker', ['compose', '-f', filePath, 'config', '--quiet'], {
       cwd: repoRoot,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, COMPOSE_DISABLE_ENV_FILE: '1' },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -179,7 +186,18 @@ function assertGatewayRoutes(env, rendered) {
   if (isDev && confFile !== 'docker/nginx/gateway.dev.conf') {
     fail(env.name, `dev gateway must build with GATEWAY_CONF=docker/nginx/gateway.dev.conf (got ${confFile})`);
   }
-  if (!isDev && confFile !== 'docker/nginx/gateway.conf') {
+  const counter = env.name === 'prod';
+  if (counter) {
+    if (confFile !== 'docker/nginx/counter.conf') fail(env.name, 'production requires the counter gateway');
+    for (const [name, service] of Object.entries(rendered.services)) {
+      if (name !== 'gateway' && service.ports?.length) fail(env.name, name + ' publishes a host port');
+      if (['identity','register'].includes(name) && (service.environment.TAGWISE_ENV !== 'production' ||
+        service.environment.ENFORCE_HTTPS !== 'true' || service.environment.TRUST_PROXY_HEADERS !== 'true'))
+        fail(env.name, name + ' requires HTTPS and production mode');
+    }
+    if (gateway.ports?.length !== 1 || gateway.ports[0].host_ip !== '127.0.0.1') fail(env.name,'gateway must be loopback only');
+  }
+  if (!counter && !isDev && confFile !== 'docker/nginx/gateway.conf') {
     fail(env.name, `gateway must build with docker/nginx/gateway.conf (got ${confFile})`);
   }
   const confPath = path.join(repoRoot, confFile);
@@ -195,8 +213,8 @@ function assertGatewayRoutes(env, rendered) {
   }
   // The API is routed to each service by URL prefix, so every service must be an
   // upstream — a service added to compose but not routed would be unreachable.
-  for (const service of ['identity', 'register', 'notifications', 'media', 'ops']) {
-    if (!conf.includes(`http://${service}:8080`)) {
+  for (const service of counter ? ['identity', 'register', 'web'] : ['identity', 'register', 'notifications', 'media', 'ops']) {
+    if (!conf.includes(`http://${service}:${service === 'web' ? 80 : 8080}`)) {
       fail(env.name, `gateway conf does not route to the "${service}" service`);
     }
   }
